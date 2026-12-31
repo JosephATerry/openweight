@@ -414,7 +414,7 @@ def test_policy_encoder_warmup_is_single_concurrent_and_fail_closed(
         "policy_encoder_warmup_started",
         "policy_encoder_warmup_failed",
     ]
-    allowed = {"dependency", "result", "latency_ms", "cpu_model", "cpu_features"}
+    allowed = {"dependency", "result", "latency_ms", "cpu_model", "cpu_features", "cpu_limits"}
     assert all(set(extra) <= allowed for _, extra in events)
     assert all(extra["dependency"] == "retrieval_encoder" for _, extra in events)
     assert "sensitive" not in json.dumps(events)

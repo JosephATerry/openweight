@@ -28,7 +28,7 @@ identifiers are replaced by route templates.
 Azure startup emits `policy_encoder_warmup_started`,
 `policy_encoder_warmup_completed`, or `policy_encoder_warmup_failed`. Completion
 and failure include monotonic elapsed time as `latency_ms`. The start event also
-names the host's `cpu_model` and `cpu_features` where available. These events contain
+names the host's `cpu_model`, `cpu_features`, and any `cpu_limits` in effect. These events contain
 no prompt, retrieved evidence, model output, credential, or user identifier.
 
 ## Prometheus metrics

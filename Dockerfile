@@ -27,12 +27,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     OPENWEIGHT_API_PORT=8000 \
     POSTGRES_SSLROOTCERT=/etc/ssl/certs/ca-certificates.crt
 
-# Some cloud hosts kill the CPU query encoder with SIGILL (exit code 132), so
-# keep PyTorch, oneMKL, and oneDNN to AVX2. See docs/azure_architecture.md.
-ENV ATEN_CPU_CAPABILITY=avx2 \
-    MKL_ENABLE_INSTRUCTIONS=AVX2 \
-    ONEDNN_MAX_CPU_ISA=AVX2
-
 WORKDIR /app
 
 COPY requirements.txt requirements-container.txt ./
