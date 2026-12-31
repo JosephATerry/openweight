@@ -117,6 +117,45 @@ login. The shared application credential's policy-table DML is the narrow
 concession needed for manual re-indexing; the public API exposes no arbitrary
 SQL or indexing route.
 
+## Dependency exceptions and reviews
+
+CI audits the container dependencies with `pip-audit` and allows one exception.
+
+### CVE-2026-145808 (GHSA-p9cj-vqc4-6qf6), `transformers` 5.17.0
+
+- **Issue.** Before 5.25.0, the `transformers serve` web server does not enforce
+  its model pin in `/load_model` and `/v1/audio/transcriptions`. An
+  unauthenticated client can load arbitrary models, exhaust memory, and, with
+  `trust_remote_code` enabled, run code from a chosen repository.
+- **Applicability.** Not exposed. The package is installed, but nothing in this
+  repository starts that server or serves those routes. The API is a separate
+  FastAPI application, and hosted deployments use `transformers` only to run the
+  pinned Qwen embedding model.
+- **Justification.** `transformers` 5.25.0 requires `huggingface_hub` 2.4 or
+  later. This project pins 1.27.0, which makes the hosted inference calls and
+  publishes the Space, so the fix is a major upgrade of both paths.
+- **Remediation.** Upgrade `huggingface_hub` to 2.x and `transformers` to 5.25.0
+  or later in a dedicated change. Check streaming inference, the Space
+  deployment, and retrieval results, then remove `--ignore-vuln` from
+  `.github/workflows/ci.yml` and this entry. Do this before any use of
+  `transformers serve`.
+
+The exception names one CVE, so any other `transformers` advisory still fails
+CI. A test checks that it remains the only one.
+
+### `meteorjson`: review before May 31, 2027
+
+`orjson` 3.13.0 has open memory-safety advisories and no patched release. LangGraph's
+packages now depend on `meteorjson` instead, a drop-in fork published by Trail of
+Bits. Its maintainers call it temporary and commit to maintaining it only until
+**May 31, 2027**.
+
+It is an indirect dependency, so the replacement will come from LangGraph and
+LangSmith. By **April 30, 2027**, check which JSON library their current releases
+use, upgrade `langgraph`, `langgraph-checkpoint-postgres`, and their dependencies
+if they have moved, and confirm that a paused approval still resumes afterwards.
+If they have not moved, record the risk here before the deadline.
+
 ## Remaining security work
 
 No live enterprise tenant trust, Azure secret payload, WAF/private metrics

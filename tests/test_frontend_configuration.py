@@ -40,10 +40,10 @@ def test_frontend_dependency_tree_is_exact_locked_and_not_a_template() -> None:
         "lucide-react": "1.39.0",
         "react": "19.2.8",
         "react-dom": "19.2.8",
-        "react-router-dom": "7.18.3",
+        "react-router-dom": "7.18.8",
     }
     assert package["devDependencies"]["typescript"] == "6.0.3"
-    assert package["devDependencies"]["vite"] == "8.2.2"
+    assert package["devDependencies"]["vite"] == "8.4.6"
     assert lock["lockfileVersion"] == 3
     assert lock["packages"][""]["dependencies"] == package["dependencies"]
     assert "streamlit" not in read("frontend/package.json").lower()

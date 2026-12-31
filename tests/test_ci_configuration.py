@@ -101,6 +101,9 @@ def test_quality_job_matches_local_model_free_checks() -> None:
     assert "--ignore=tests/test_muse_training_compatibility.py" in commands
     assert "python -m pip check" in commands
     assert "pip-audit --requirement requirements-container.txt" in commands
+    # One reviewed exception, valid only while the affected server is unused.
+    assert commands.count("--ignore-vuln") == 1
+    assert "--ignore-vuln CVE-2026-145808" in commands
     assert "detect-secrets-hook --baseline .secrets.baseline" in commands
     assert quality["env"]["HF_HUB_OFFLINE"] == "1"
     assert quality["env"]["TRANSFORMERS_OFFLINE"] == "1"
@@ -807,3 +810,11 @@ def test_hugging_face_and_azure_deployments_remain_independent() -> None:
     assert "deploy_huggingface_space" not in azure
     assert "HF_OIDC_RESOURCE" not in azure
     assert "HF_TOKEN" not in azure
+
+
+def test_jobs_use_a_runner_that_provides_the_pinned_python() -> None:
+    """`ubuntu-latest` moved to a release with no Python 3.12.11 build."""
+
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items():
+            assert job["runs-on"] == "ubuntu-24.04", f"{path.name}: {name}"
