@@ -2,12 +2,15 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from huggingface_hub.errors import HfHubHTTPError, InferenceTimeoutError
 
 from openweight_platform.backends.huggingface_gpt_oss import (
     HuggingFaceGptOssBackend,
     HuggingFaceInferenceConfigurationError,
     HuggingFaceInferenceError,
+    HuggingFaceTransientInferenceError,
 )
 
 
@@ -92,6 +95,47 @@ def test_remote_backend_is_lazy_bounded_and_streams_final_content_only() -> None
     assert result.text == "Grounded answer [EPG-ACCESS-001#1]."
     assert "".join(streamed) == result.text
     assert "private analysis" not in result.text
+
+
+def http_error(status_code: int) -> HfHubHTTPError:
+    request = httpx.Request("POST", "https://router.invalid")
+    return HfHubHTTPError("x", response=httpx.Response(status_code, request=request))
+
+
+@pytest.mark.parametrize(
+    ("error", "transient"),
+    [
+        (http_error(500), True),
+        (http_error(503), True),
+        (InferenceTimeoutError("x"), True),
+        (httpx.ConnectError("x"), True),
+        (httpx.ReadTimeout("x"), True),
+        (http_error(400), False),
+        (http_error(401), False),
+        (http_error(402), False),
+        (http_error(429), False),
+        (RuntimeError("x"), False),
+    ],
+)
+def test_only_recoverable_provider_failures_are_transient(
+    error: Exception, transient: bool
+) -> None:
+    client = FakeClient(error=error)
+    backend = HuggingFaceGptOssBackend(
+        token="unit-test-token",  # pragma: allowlist secret
+        model_id="openai/gpt-oss-20b",
+        provider="groq",
+        max_new_tokens=768,
+        timeout_seconds=60,
+        client_factory=lambda **_: client,
+    )
+    backend.load()
+
+    with pytest.raises(HuggingFaceInferenceError) as captured:
+        backend.generate("prompt")
+
+    assert isinstance(captured.value, HuggingFaceTransientInferenceError) is transient
+    assert len(client.calls) == 1
 
 
 def test_provider_failure_is_sanitized_and_never_retried() -> None:

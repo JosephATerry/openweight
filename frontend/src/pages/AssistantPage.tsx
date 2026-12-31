@@ -241,7 +241,13 @@ export function AssistantPage() {
               <p>Type your question or edit one of the suggested examples.</p>
             </div>
           ) : null}
-          {response ? (
+          {response?.status === "citations_invalid" ? (
+            <ErrorState
+              title="No properly cited answer"
+              message={response.answer}
+              action={<button type="button" onClick={() => void submit()}>Try again</button>}
+            />
+          ) : response ? (
             <div className="answer-result">
               <div className="answer-result__meta">
                 <span><CheckCircle2 aria-hidden="true" /> {response.status === "answered" ? "Answer ready" : "Evidence insufficient"}</span>

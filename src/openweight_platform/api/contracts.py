@@ -75,7 +75,7 @@ class PolicyEvidenceResponse(ApiModel):
 
 class PolicyQueryResponse(ApiModel):
     request_id: str
-    status: Literal["answered", "insufficient_evidence"]
+    status: Literal["answered", "insufficient_evidence", "citations_invalid"]
     source_scope: Literal["internal_policy"] = "internal_policy"
     answer: str
     citations: list[str]

@@ -34,7 +34,9 @@ microphone -> browser recording (WebM/Opus)
   used only to rewrite a follow-up as a standalone question, which is shown as
   "Understood as". They are never evidence: every answer is retrieved and
   citation-checked from scratch, and can still abstain. The server stores no
-  conversation.
+  conversation. If a hosted rewrite fails quickly for a temporary reason
+  (connection, timeout, provider 5xx, or empty reply), it is repeated once after
+  half a second. Rate-limit and credential failures are not repeated.
 - **Typed questions.** They keep the original workflow and answer length unless
   they follow a spoken question.
 - **Manual mode.** The transcript goes into the question box for correction and

@@ -102,6 +102,24 @@ describe("voice on the assistant page", () => {
     expect(calls.at(-1)).toMatchObject({ path: "/v1/policy/query/stream", body: { question: "Unrelated?" } });
   });
 
+  it("speaks the retry message and keeps a blocked answer out of follow-ups", async () => {
+    const message = "I couldn't produce a properly cited answer. Please try again.";
+    const { calls } = installMockApi({ queryResult: {
+      status: "citations_invalid", answer: message, citations: [], citation_valid: false, evidence: [],
+    } });
+    const user = userEvent.setup();
+    renderVoice();
+    await recordQuestion(user);
+    await waitFor(() => expect(screen.getByLabelText("Question")).toHaveValue("What governs access?"));
+    await user.click(screen.getByRole("button", { name: "Ask policy question" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    await waitFor(() => expect(audio.play).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    // No turn was kept, so the retry is a fresh question.
+    await waitFor(() => expect(calls.at(-1)?.path).toBe("/v1/policy/query/stream"));
+  });
+
   it("shows safe voice errors and keeps typing available", async () => {
     installMockApi({ transcribeErrorCode: "no_speech" });
     const user = userEvent.setup();

@@ -65,7 +65,7 @@ export interface PolicyEvidence {
 
 export interface PolicyQueryResponse {
   request_id: string;
-  status: "answered" | "insufficient_evidence";
+  status: "answered" | "insufficient_evidence" | "citations_invalid";
   source_scope: "internal_policy";
   answer: string;
   citations: string[];
