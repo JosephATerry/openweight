@@ -12,6 +12,10 @@ class GenerationResult:
     peak_vram_gib: float
 
 
+class TransientBackendError(RuntimeError):
+    """A failure that an identical request could plausibly survive moments later."""
+
+
 class ModelBackend(ABC):
     @property
     @abstractmethod

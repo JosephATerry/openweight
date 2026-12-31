@@ -6,9 +6,15 @@ import time
 from collections.abc import Callable, Iterable
 from typing import Any
 
+import httpx
 from huggingface_hub import InferenceClient
+from huggingface_hub.errors import HfHubHTTPError
 
-from openweight_platform.backends.base import GenerationResult, ModelBackend
+from openweight_platform.backends.base import (
+    GenerationResult,
+    ModelBackend,
+    TransientBackendError,
+)
 
 
 class HuggingFaceInferenceConfigurationError(RuntimeError):
@@ -17,6 +23,25 @@ class HuggingFaceInferenceConfigurationError(RuntimeError):
 
 class HuggingFaceInferenceError(RuntimeError):
     """Sanitized boundary for provider, quota, and timeout failures."""
+
+
+class HuggingFaceTransientInferenceError(
+    HuggingFaceInferenceError, TransientBackendError
+):
+    """A provider failure worth one retry by a caller that chooses to.
+
+    Credential, credit, and rate-limit failures are excluded: an immediate
+    repeat would fail again or add to the load.
+    """
+
+
+_TRANSIENT_STATUS_CODES = frozenset({500, 502, 503, 504})
+
+
+def _is_transient(error: Exception) -> bool:
+    if isinstance(error, HfHubHTTPError):
+        return error.response.status_code in _TRANSIENT_STATUS_CODES
+    return isinstance(error, (httpx.TransportError, TimeoutError))
 
 
 class HuggingFaceGptOssBackend(ModelBackend):
@@ -107,12 +132,15 @@ class HuggingFaceGptOssBackend(ModelBackend):
                     pieces.append(content)
                     on_text(content)
         except Exception as error:
-            raise HuggingFaceInferenceError(
-                "Hugging Face inference request failed"
-            ) from error
+            failure = (
+                HuggingFaceTransientInferenceError
+                if _is_transient(error)
+                else HuggingFaceInferenceError
+            )
+            raise failure("Hugging Face inference request failed") from error
         text = "".join(pieces).strip()
         if not text:
-            raise HuggingFaceInferenceError(
+            raise HuggingFaceTransientInferenceError(
                 "Hugging Face inference returned no final answer"
             )
         return GenerationResult(
@@ -131,4 +159,5 @@ __all__ = [
     "HuggingFaceGptOssBackend",
     "HuggingFaceInferenceConfigurationError",
     "HuggingFaceInferenceError",
+    "HuggingFaceTransientInferenceError",
 ]

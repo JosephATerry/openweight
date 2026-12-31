@@ -179,6 +179,33 @@ describe("AI evidence experience", () => {
     expect(screen.getByText("No supporting internal policy evidence was found for this question.")).toBeInTheDocument();
   });
 
+  it("replaces an uncited draft with a retry message", async () => {
+    const { calls } = installMockApi({
+      queryDeltas: ["Uncited draft."],
+      queryResult: {
+        status: "citations_invalid",
+        answer: "I couldn't produce a properly cited answer, so I'm not showing one. Please try again.",
+        citations: [],
+        citation_valid: false,
+        evidence: [],
+      },
+    });
+    const user = userEvent.setup();
+    renderAssistant();
+
+    await user.type(screen.getByLabelText("Question"), "Who approves access?");
+    await user.click(screen.getByRole("button", { name: "Ask policy question" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("couldn't produce a properly cited answer");
+    expect(screen.queryByText("Uncited draft.")).not.toBeInTheDocument();
+    expect(screen.queryByText("AI-generated answer")).not.toBeInTheDocument();
+    expect(screen.queryByText(/No supporting internal policy evidence/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => {
+      expect(calls.filter((call) => call.path === "/v1/policy/query/stream")).toHaveLength(2);
+    });
+  });
+
   it("turns an interrupted stream into a sanitized retry state", async () => {
     const { calls } = installMockApi({ queryStreamError: true });
     const user = userEvent.setup();

@@ -12,7 +12,9 @@ import pytest
 
 from openweight_platform.api.app import create_app
 from openweight_platform.api.config import ServiceSettings
-from openweight_platform.backends.base import GenerationResult
+from openweight_platform.api import runtime as runtime_module
+from openweight_platform.api.runtime import CITATIONS_INVALID_MESSAGE
+from openweight_platform.backends.base import GenerationResult, TransientBackendError
 from openweight_platform.orchestration.conversation import (
     ConversationTurn,
     build_conversation_graph,
@@ -44,12 +46,16 @@ HISTORY = [{"question": "What controls privileged access?", "answer": ANSWER}]
 class ScriptedBackend(FakePolicyBackend):
     """Return one scripted reply per model call."""
 
-    def __init__(self, *replies: str) -> None:
+    def __init__(self, *replies: str | Exception) -> None:
         super().__init__("")
         self.replies = list(replies)
 
     def generate(self, prompt: str) -> GenerationResult:
-        self.answer = self.replies.pop(0)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            self.prompts.append(prompt)
+            raise reply
+        self.answer = reply
         return super().generate(prompt)
 
 
@@ -214,9 +220,99 @@ def test_follow_up_cannot_cite_a_source_known_only_from_history() -> None:
         history=history,
     )
 
+    name, final = stream[-1]
+    assert name == "complete"
+    assert final["status"] == "citations_invalid"
+    assert final["answer"] == CITATIONS_INVALID_MESSAGE
+    assert final["citations"] == [] and final["evidence"] == []
+    assert "EPG-OLD-009" not in json.dumps(final)
+
+
+def test_json_answer_without_valid_citations_is_a_message_not_a_500() -> None:
+    runtime = runtime_with(
+        FakePolicyStore([policy_document()]), ScriptedBackend("Uncited.", "Uncited.")
+    )
+    response = post(
+        voice_app(FakeVoice(), runtime),
+        "/v1/policy/query",
+        json={"question": "What controls privileged access?"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "citations_invalid"
+    assert response.json()["answer"] == CITATIONS_INVALID_MESSAGE
+    assert "Uncited" not in response.text
+
+
+def test_blocked_answers_are_counted_as_rejected() -> None:
+    runtime = runtime_with(
+        FakePolicyStore([policy_document()]), ScriptedBackend(*["Uncited."] * 4)
+    )
+    application = voice_app(FakeVoice(), runtime)
+    results = []
+    application.state.observability.record_agent = (
+        lambda **values: results.append(values["result"])
+    )
+    for path in ("/v1/policy/query", "/v1/policy/query/stream"):
+        post(application, path, json={"question": "What controls access?"})
+
+    assert results == ["rejected", "rejected"]
+
+
+@pytest.fixture
+def pauses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    recorded: list[float] = []
+    monkeypatch.setattr(runtime_module.time, "sleep", recorded.append)
+    return recorded
+
+
+def follow_up(backend: ScriptedBackend):
+    return converse(
+        FakePolicyStore([policy_document()]),
+        backend,
+        question="Who approves it?",
+        history=HISTORY,
+    )
+
+
+def test_transient_rewrite_failure_is_retried_once(pauses: list[float]) -> None:
+    backend = ScriptedBackend(TransientBackendError("x"), "Who approves?", ANSWER)
+    stream = follow_up(backend)
+
+    assert [name for name, _ in stream].count("question") == 1
+    assert stream[-1][1]["status"] == "answered"
+    assert len(backend.prompts) == 3
+    assert backend.prompts[0] == backend.prompts[1]
+    assert pauses == [runtime_module.FOLLOW_UP_RETRY_PAUSE_SECONDS]
+
+
+@pytest.mark.parametrize(
+    ("failures", "calls"),
+    [
+        ([TransientBackendError("private-detail")] * 2, 2),
+        ([RuntimeError("private-detail")], 1),
+    ],
+)
+def test_rewrite_retry_is_bounded_and_only_for_transient_failures(
+    failures: list[Exception], calls: int, pauses: list[float]
+) -> None:
+    backend = ScriptedBackend(*failures)
+    stream = follow_up(backend)
+
     assert stream[-1][0] == "error"
-    assert stream[-1][1]["error"]["code"] == "unsafe_internal_result"
-    assert "complete" not in [name for name, _ in stream]
+    assert stream[-1][1]["error"]["code"] == "dependency_unavailable"
+    assert "private-detail" not in json.dumps(stream)
+    assert len(backend.prompts) == calls
+
+
+def test_slow_rewrite_failure_is_not_retried(
+    pauses: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runtime_module, "FOLLOW_UP_RETRY_WINDOW_SECONDS", -1.0)
+    backend = ScriptedBackend(TransientBackendError("slow"))
+
+    assert follow_up(backend)[-1][0] == "error"
+    assert len(backend.prompts) == 1 and pauses == []
 
 
 def test_follow_up_still_abstains_without_evidence() -> None:

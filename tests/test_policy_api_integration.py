@@ -4,9 +4,11 @@ import pytest
 from langchain_core.documents import Document
 
 from openweight_platform.api.config import ServiceSettings
-from openweight_platform.api.errors import UnsafeResultError
 from openweight_platform.api.observability import create_observability
-from openweight_platform.api.runtime import DefaultPlatformRuntime
+from openweight_platform.api.runtime import (
+    CITATIONS_INVALID_MESSAGE,
+    DefaultPlatformRuntime,
+)
 from openweight_platform.backends.base import GenerationResult, ModelBackend
 from openweight_platform.rag.generation import INSUFFICIENT_EVIDENCE_SENTINEL
 
@@ -104,17 +106,23 @@ def test_runtime_reuses_grounded_generator_and_maps_employee_safe_evidence() -> 
     assert not hasattr(result.evidence[0], "source_path")
 
 
-def test_runtime_fails_closed_when_generated_citation_was_not_retrieved() -> None:
-    runtime = runtime_with(
-        FakePolicyStore([policy_document()]),
-        FakePolicyBackend("Use this control [EPG-FABRICATED-999#0]."),
+@pytest.mark.parametrize(
+    "draft", ["Use this control [EPG-FABRICATED-999#0].", "Use this control."]
+)
+def test_runtime_replaces_an_answer_without_valid_citations(draft: str) -> None:
+    backend = FakePolicyBackend(draft)
+    runtime = runtime_with(FakePolicyStore([policy_document()]), backend)
+
+    result = runtime._query_policy(
+        "What controls privileged access?",
+        request_id="policy-integration-2",
     )
 
-    with pytest.raises(UnsafeResultError):
-        runtime._query_policy(
-            "What controls privileged access?",
-            request_id="policy-integration-2",
-        )
+    assert len(backend.prompts) == 2
+    assert result.status == "citations_invalid"
+    assert result.answer == CITATIONS_INVALID_MESSAGE
+    assert result.citation_valid is False
+    assert result.citations == [] and result.evidence == []
 
 
 def test_runtime_returns_insufficient_evidence_without_generation() -> None:

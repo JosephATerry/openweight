@@ -183,6 +183,12 @@ def _policy_response(
     )
 
 
+def _policy_outcome(result: GroundedPolicyAnswer) -> str:
+    """Keep blocked answers visible in metrics now that they are not errors."""
+
+    return "rejected" if result.status == "citations_invalid" else "success"
+
+
 def create_app(
     *,
     settings: ServiceSettings | None = None,
@@ -705,7 +711,7 @@ def create_app(
                     raise
         telemetry.record_agent(
             backend=platform.backend_alias,
-            result="success",
+            result=_policy_outcome(result),
             seconds=elapsed_seconds(started),
         )
         return _policy_response(
@@ -767,7 +773,7 @@ def create_app(
                                 )
                                 telemetry.record_agent(
                                     backend=platform.backend_alias,
-                                    result="success",
+                                    result=_policy_outcome(event.result),
                                     seconds=elapsed_seconds(started),
                                 )
                                 yield _sse_event(

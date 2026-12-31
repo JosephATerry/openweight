@@ -78,7 +78,10 @@ internals, and source filesystem paths. A retrieval with no evidence returns a
 typed `insufficient_evidence` result without invoking the model; the shared
 generator also maps its exact evidence-insufficiency outcome to that contract.
 Any other generated answer that omits citations or cites outside its supplied
-evidence fails closed.
+evidence fails closed: after the one corrective attempt also fails, the draft is
+discarded and the result is a typed `citations_invalid` response. It carries a
+fixed message asking the employee to try again, with no citations or evidence.
+It is a normal HTTP 200 result, and metrics count it as `rejected`.
 
 The shared generation prompt requests a short direct answer, preserves each
 source's policy/domain boundary, and keeps universal requirements separate

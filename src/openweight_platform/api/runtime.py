@@ -32,7 +32,11 @@ from openweight_platform.api.errors import (
 from openweight_platform.api.host_cpu import describe_host_cpu
 from openweight_platform.api.logging import ACCESS_LOGGER_NAME
 from openweight_platform.api.observability import Observability, elapsed_seconds
-from openweight_platform.backends.base import GenerationResult, ModelBackend
+from openweight_platform.backends.base import (
+    GenerationResult,
+    ModelBackend,
+    TransientBackendError,
+)
 from openweight_platform.operations.models import AccessRequest
 from openweight_platform.orchestration.approval import (
     ActionProposal,
@@ -59,6 +63,15 @@ if TYPE_CHECKING:
 Route = Literal["policy", "operations", "web"]
 # About 25 seconds of speech; the written-only limit of 250 words is 90 or more.
 SPOKEN_ANSWER_MAX_WORDS = 60
+CITATIONS_INVALID_MESSAGE = (
+    "I couldn't produce a properly cited answer, so I'm not showing one. "
+    "Please try again."
+)
+# One repeat of a follow-up rewrite, and only after a quick failure: a caller who
+# has already waited through a slow one should not wait through another.
+FOLLOW_UP_RETRY_PAUSE_SECONDS = 0.5
+FOLLOW_UP_RETRY_WINDOW_SECONDS = 10.0
+LOGGER = logging.getLogger(__name__)
 InferenceState = Literal[
     "not_initialized",
     "loaded",
@@ -106,7 +119,7 @@ class PolicyEvidence:
 
 @dataclass(frozen=True)
 class GroundedPolicyAnswer:
-    status: Literal["answered", "insufficient_evidence"]
+    status: Literal["answered", "insufficient_evidence", "citations_invalid"]
     answer: str
     citations: list[str]
     citation_valid: bool
@@ -1238,15 +1251,25 @@ class DefaultPlatformRuntime:
             rewrite_follow_up,
         )
 
+        def attempt(latest: str, turns: Sequence[ConversationTurn]) -> str:
+            with self._agent_lock:
+                return rewrite_follow_up(self._ensure_backend(), latest, turns)
+
         def rewrite(latest: str, turns: Sequence[ConversationTurn]) -> str:
             publish("stage", "understanding")
-            with self._agent_lock:
+            started = time.perf_counter()
+            try:
                 try:
-                    standalone = rewrite_follow_up(
-                        self._ensure_backend(), latest, turns
-                    )
-                except Exception as error:
-                    raise DependencyUnavailableError from error
+                    standalone = attempt(latest, turns)
+                except TransientBackendError:
+                    if elapsed_seconds(started) > FOLLOW_UP_RETRY_WINDOW_SECONDS:
+                        raise
+                    LOGGER.warning("follow_up_rewrite_retry_attempted")
+                    time.sleep(FOLLOW_UP_RETRY_PAUSE_SECONDS)
+                    standalone = attempt(latest, turns)
+                    LOGGER.warning("follow_up_rewrite_retry_succeeded")
+            except Exception as error:
+                raise DependencyUnavailableError from error
             publish("question", standalone)
             return standalone
 
@@ -1361,7 +1384,14 @@ class DefaultPlatformRuntime:
             self._remote_inference_state = "available"
 
         if result.evidence_sufficient and not result.citation_valid:
-            raise UnsafeResultError
+            # The rejected draft and its citations stop here.
+            return GroundedPolicyAnswer(
+                status="citations_invalid",
+                answer=CITATIONS_INVALID_MESSAGE,
+                citations=[],
+                citation_valid=False,
+                evidence=[],
+            )
 
         return GroundedPolicyAnswer(
             status=(
