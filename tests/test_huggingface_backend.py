@@ -80,12 +80,13 @@ def test_remote_backend_is_lazy_bounded_and_streams_final_content_only() -> None
     result = backend.generate_stream("grounded prompt", streamed.append)
 
     assert factory_calls == [{
-        "model": "openai/gpt-oss-20b",
-        "provider": "groq",
+        "model": "openai/gpt-oss-20b:groq",
+        "provider": "auto",
         "token": "unit-test-token",  # pragma: allowlist secret
         "timeout": 42,
     }]
     assert len(client.calls) == 1
+    assert client.calls[0]["model"] == "openai/gpt-oss-20b:groq"
     assert client.calls[0]["stream"] is True
     assert client.calls[0]["max_tokens"] == 768
     assert result.text == "Grounded answer [EPG-ACCESS-001#1]."
@@ -125,3 +126,37 @@ def test_nonzero_application_retries_are_rejected() -> None:
             timeout_seconds=60,
             max_retries=1,
         )
+
+
+def test_real_client_reaches_the_named_provider_without_a_hub_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Hub lookup can omit a live provider, which took the demos down."""
+
+    from huggingface_hub import InferenceClient
+    from huggingface_hub.inference._providers import _common
+
+    def lookup(*_: object, **__: object) -> None:
+        raise AssertionError("provider lookup must not run")
+
+    monkeypatch.setattr(_common, "_fetch_inference_provider_mapping", lookup)
+    requests = []
+
+    def capture(self, request, **_: object):
+        requests.append(request)
+        return iter(())
+
+    monkeypatch.setattr(InferenceClient, "_inner_post", capture)
+    backend = HuggingFaceGptOssBackend(
+        token="hf_unit_test",  # pragma: allowlist secret
+        model_id="openai/gpt-oss-20b",
+        provider="groq",
+        max_new_tokens=768,
+        timeout_seconds=60,
+    )
+    backend.load()
+    with pytest.raises(HuggingFaceInferenceError, match="no final answer"):
+        backend.generate("grounded prompt")
+
+    assert requests[0].url == "https://router.huggingface.co/v1/chat/completions"
+    assert requests[0].json["model"] == "openai/gpt-oss-20b:groq"
