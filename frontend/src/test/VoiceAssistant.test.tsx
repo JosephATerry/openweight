@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,7 +40,7 @@ async function recordQuestion(user: ReturnType<typeof userEvent.setup>) {
 
 describe("voice on the assistant page", () => {
   beforeEach(() => { audio.supported = true; });
-  afterEach(() => { vi.unstubAllGlobals(); });
+  afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
   it("is absent unless the build enables it", () => {
     installMockApi();
@@ -151,12 +151,12 @@ describe("voice on the assistant page", () => {
     const service = {
       deployment_profile: "local", backend: "gpt-oss", inference_provider: "local_transformers",
     } as ServiceInfoResponse;
-    expect(describeProcessing("local", service, "localhost")).toContain("Speech and answers are processed on this computer");
-    expect(describeProcessing("local", { ...service, backend: "muse-glimmer" }, "localhost")).toContain("configured model service");
+    expect(describeProcessing("local", null, service, "localhost")).toContain("Speech and answers are processed on this computer");
+    expect(describeProcessing("local", null, { ...service, backend: "muse-glimmer" }, "localhost")).toContain("configured model service");
     for (const label of [
-      describeProcessing("local", null, "localhost"),
-      describeProcessing("local", service, "voice.example.test"),
-      describeProcessing("local", { ...service, deployment_profile: "azure" }, "localhost"),
+      describeProcessing("local", null, null, "localhost"),
+      describeProcessing("local", null, service, "voice.example.test"),
+      describeProcessing("local", null, { ...service, deployment_profile: "azure" }, "localhost"),
     ]) expect(label).not.toContain("this computer");
   });
 
@@ -191,6 +191,37 @@ describe("voice on the assistant page", () => {
     expect(calls.some((call) => call.path.startsWith("/v1/voice/"))).toBe(false);
     expect(panel.getByLabelText("Response timings")).not.toHaveTextContent("Transcription");
     await user.click(panel.getByRole("button", { name: "End conversation" }));
+  });
+
+  it("offers, previews, and remembers an answer voice, and discloses online ones", async () => {
+    const browser = installBrowserSpeech();
+    const { calls } = installMockApi();
+    const user = userEvent.setup();
+    renderVoice("browser");
+    const panel = within(screen.getByRole("region", { name: "Ask by voice" }));
+    expect(panel.getByText(/answer voice is an online service/)).toBeInTheDocument();
+    await user.click(panel.getByText("Voice settings"));
+    const select = panel.getByRole("combobox", { name: "Answer voice" });
+    expect(select).toHaveDisplayValue("Automatic (recommended)");
+
+    await user.selectOptions(select, panel.getByRole("option", { name: /Device/ }));
+    expect(panel.getByText(/answer voice runs on this device/)).toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(browser.queue.at(-1)?.voice?.name).toBe("Device"));
+    expect(select).toBeDisabled();
+    await user.click(panel.getByRole("button", { name: "Stop speaking" }));
+    await waitFor(() => expect(select).toBeEnabled());
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+
+    cleanup();
+    renderVoice("browser");
+    expect(screen.getByRole("combobox", { name: "Answer voice", hidden: true })).toHaveDisplayValue(/Device/);
+  });
+
+  it("leaves local voice without browser voice settings", () => {
+    installMockApi();
+    renderVoice();
+    expect(screen.queryByText("Voice settings")).not.toBeInTheDocument();
   });
 
   it("explains a browser without speech recognition", () => {

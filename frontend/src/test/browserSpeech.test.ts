@@ -1,20 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  browserSpeechSupported, browserTranscript, chooseVoice, createBrowserSpeechPlayer, openBrowserRecognition,
+  browserSpeechSupported, browserTranscript, createBrowserSpeechPlayer, openBrowserRecognition,
 } from "../voice/browserSpeech";
 import { VoiceController } from "../voice/controller";
 import type { VoiceHandlers } from "../voice/controller";
 import { splitForSpeech, toSpeechText } from "../voice/speechText";
+import { rankVoices, speakingRate, VoiceCatalog, voiceLabel } from "../voice/voices";
 import { FakeRecognition, installBrowserSpeech, voice } from "./browserSpeechFakes";
 
-function setup() {
-  const browser = installBrowserSpeech();
-  const ask = vi.fn<VoiceHandlers["ask"]>(async () => "The owner approves [EPG-ACCESS-001#1]. It is logged.");
+const ONLINE = voice("Cloud (Natural)", "en-US", false);
+const DEVICE = voice("Device", "en-GB", true);
+const ANSWER = `The owner approves [EPG-ACCESS-001#1]. ${"It is logged and reviewed. ".repeat(8)}`;
+
+function setup(voices = [DEVICE, ONLINE]) {
+  const browser = installBrowserSpeech(voices);
+  const catalog = new VoiceCatalog();
+  const ask = vi.fn<VoiceHandlers["ask"]>(async () => ANSWER);
   const onTranscript = vi.fn();
   const controller = new VoiceController({
     openMicrophone: () => openBrowserRecognition(),
-    player: createBrowserSpeechPlayer(),
+    player: createBrowserSpeechPlayer(catalog),
     transcribe: browserTranscript,
     synthesize: async (text) => text,
     isHidden: () => false,
@@ -23,12 +29,12 @@ function setup() {
   controller.setHandlers({ ask, onTranscript });
   const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
   const live = () => browser.sessions.filter((session) => session.active);
-  return { ...browser, controller, ask, onTranscript, wait, live, latest: () => browser.sessions.at(-1)! };
+  return { ...browser, catalog, controller, ask, onTranscript, wait, live, latest: () => browser.sessions.at(-1)! };
 }
 
 describe("browser speech", () => {
   beforeEach(() => { vi.useFakeTimers(); });
-  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear(); });
 
   it("holds a hands-free conversation and never listens while speaking", async () => {
     const speech = setup();
@@ -47,7 +53,8 @@ describe("browser speech", () => {
     expect(speech.live()).toHaveLength(0);
     speech.queue[1]?.onend?.();
     await speech.wait(600);
-    expect(speech.spoken).toEqual(["The owner approves.", "It is logged."]);
+    expect(speech.spoken).toHaveLength(2);
+    expect(speech.spoken.join(" ")).toBe(`The owner approves. ${"It is logged and reviewed. ".repeat(8)}`.trim());
     expect(speech.controller.getState().phase).toBe("listening");
     expect(speech.live()).toHaveLength(1);
     speech.controller.stop();
@@ -162,7 +169,7 @@ describe("browser speech", () => {
     const speech = setup();
     speech.output.speak.mockImplementation(() => {});
     void speech.controller.speak("The owner approves.");
-    await speech.wait(6_100);
+    await speech.wait(12_200);
     expect(speech.controller.getState()).toMatchObject({
       phase: "idle", error: expect.stringContaining("could not read the answer aloud") as string,
     });
@@ -175,11 +182,87 @@ describe("browser speech", () => {
     expect(speech.output.cancel).toHaveBeenCalled();
   });
 
-  it("prefers an on-device English voice", () => {
-    const device = voice("Device", "en-GB", true);
-    expect(chooseVoice([voice("Cloud", "en-US", false, true), voice("Deutsch", "de-DE", true), device])).toBe(device);
-    expect(chooseVoice([voice("Cloud", "en-US", false)])?.name).toBe("Cloud");
-    expect(chooseVoice([])).toBeNull();
+  it("ranks real voices by how natural they sound", () => {
+    const names = (...voices: SpeechSynthesisVoice[]) => rankVoices(voices).map((item) => item.name);
+    const david = voice("Microsoft David - English (United States)", "en-US", true, true);
+    const ana = voice("Microsoft Ana Online (Natural) - English (United States)", "en-US", false);
+    const ava = voice("Microsoft Ava Online (Natural) - English (United States)", "en-US", false);
+    const google = voice("Google US English", "en-US", false);
+    expect(names(david, ana, ava, voice("Katja (Natural)", "de-DE", false))).toEqual([ava.name, david.name, ana.name]);
+    expect(names(david, google)[0]).toBe(google.name);
+    expect(names(voice("Zarvox", "en-US", true, true), voice("Samantha", "en-US", true))[0]).toBe("Samantha");
+    // Equal quality: the voice that needs no network wins.
+    expect(names(voice("Ava (Premium)", "en-US", false), voice("Zoe (Premium)", "en-US", true))[0]).toBe("Zoe (Premium)");
+    expect(voiceLabel(ava)).toBe("Ava (US)");
+    expect(voiceLabel(google)).toBe("Google US English");
+    expect([speakingRate(ava), speakingRate(david), speakingRate(null)]).toEqual([1, 0.95, 0.95]);
+  });
+
+  it("speaks with the chosen voice, remembers it, and survives its absence", async () => {
+    const speech = setup();
+    void speech.controller.speak("One.");
+    await speech.wait(10);
+    expect(speech.queue.at(-1)?.voice?.name).toBe(ONLINE.name);
+    speech.controller.stopSpeaking();
+    await speech.wait(10);
+
+    speech.catalog.choose(DEVICE.voiceURI);
+    void speech.controller.speak("Two.");
+    await speech.wait(10);
+    expect(speech.queue.at(-1)).toMatchObject({ voice: DEVICE, rate: 0.95 });
+    speech.controller.stopSpeaking();
+
+    expect(await setup().catalog.ready()).toBe(DEVICE);
+    expect(await setup([ONLINE]).catalog.ready()).toBe(ONLINE); // another browser
+    speech.catalog.choose(null);
+    expect(await setup().catalog.ready()).toBe(ONLINE);
+  });
+
+  it("waits for voices that load late, with or without the browser event", async () => {
+    const speech = setup([]);
+    void speech.controller.speak("One.");
+    await speech.wait(100);
+    expect(speech.spoken).toEqual([]);
+    speech.output.getVoices.mockReturnValue([ONLINE]);
+    await speech.wait(200);
+    expect(speech.queue.at(-1)?.voice).toBe(ONLINE);
+    speech.controller.stopSpeaking();
+
+    const none = setup([]);
+    void none.controller.speak("One.");
+    await none.wait(1_600);
+    expect(none.queue.at(-1)).toMatchObject({ text: "One.", voice: null, lang: "en-US" });
+    none.controller.stopSpeaking();
+  });
+
+  it.each(["error", "silence"])("finishes on the device after an online voice %s", async (problem) => {
+    const speech = setup();
+    speech.output.speak.mockImplementation((utterance) => {
+      speech.queue.push(utterance);
+      if (utterance.voice === DEVICE) utterance.onstart?.();
+      else if (problem === "error") utterance.onerror?.();
+    });
+    void speech.controller.speak("The owner approves.");
+    await speech.wait(6_100);
+    expect(speech.queue.map((item) => [item.text, item.voice?.name])).toEqual([
+      ["The owner approves.", ONLINE.name], ["The owner approves.", DEVICE.name],
+    ]);
+    expect(speech.controller.getState()).toMatchObject({ phase: "speaking", error: null });
+    // A late event from the abandoned voice must not end the one now speaking.
+    speech.queue[0]?.onend?.();
+    await speech.wait(10);
+    expect(speech.controller.getState().phase).toBe("speaking");
+    speech.queue[1]?.onend?.();
+    await speech.wait(10);
+    expect(speech.controller.getState()).toMatchObject({ phase: "idle", error: null });
+  });
+
+  it("still works when browser storage is blocked", async () => {
+    const blocked = () => { throw new DOMException("x", "SecurityError"); };
+    vi.stubGlobal("localStorage", { getItem: blocked, setItem: blocked, removeItem: blocked, clear: () => {} });
+    const speech = setup();
+    speech.catalog.choose(DEVICE.voiceURI);
+    expect(await speech.catalog.ready()).toBe(DEVICE);
   });
 
   it("speaks words, not citations or Markdown, in short pieces", () => {
@@ -188,7 +271,7 @@ describe("browser speech", () => {
     expect(toSpeechText("Set `access_level` to 4.5 [A#1][B-2#3]")).toBe("Set access_level to 4.5.");
     const pieces = splitForSpeech(`${"word ".repeat(100).trim()}. Next one.`);
     expect(pieces.every((piece) => piece.length <= 200)).toBe(true);
-    expect(pieces.at(-1)).toBe("Next one.");
+    expect(pieces.at(-1)).toMatch(/word\. Next one\.$/); // short sentences stay together
     expect(pieces.join(" ")).toBe(`${"word ".repeat(100).trim()}. Next one.`);
   });
 

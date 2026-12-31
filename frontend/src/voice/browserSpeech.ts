@@ -7,6 +7,8 @@ import { ApiError } from "../api/client";
 import type { Microphone, SpeechPlayer } from "./audio";
 import type { EndpointDecision } from "./endpointing";
 import { splitForSpeech, toSpeechText } from "./speechText";
+import { speakingRate } from "./voices";
+import type { VoiceCatalog } from "./voices";
 
 // TypeScript's DOM library omits these because support varies by browser.
 interface RecognitionResultEvent {
@@ -217,32 +219,7 @@ export async function browserTranscript(clip: Blob | string): Promise<{ text: st
   return { text: clip.trim().slice(0, 4_000) };
 }
 
-/** Prefer an English voice on the device, which needs no network. */
-export function chooseVoice(voices: readonly SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
-  const english = voices.filter((voice) => /^en([-_]|$)/i.test(voice.lang));
-  const local = english.filter((voice) => voice.localService);
-  const candidates = local.length ? local : english;
-  return candidates.find((voice) => voice.default)
-    ?? candidates.find((voice) => /^en[-_]US$/i.test(voice.lang))
-    ?? candidates[0] ?? null;
-}
-
-function loadVoices(): Promise<readonly SpeechSynthesisVoice[]> {
-  const available = speechSynthesis.getVoices();
-  if (available.length) return Promise.resolve(available);
-  return new Promise((resolve) => {
-    // Chrome fills the list after the first request.
-    const finish = () => {
-      clearTimeout(timer);
-      speechSynthesis.removeEventListener("voiceschanged", finish);
-      resolve(speechSynthesis.getVoices());
-    };
-    const timer = setTimeout(finish, 1_000);
-    speechSynthesis.addEventListener("voiceschanged", finish);
-  });
-}
-
-export function createBrowserSpeechPlayer(): SpeechPlayer {
+export function createBrowserSpeechPlayer(catalog: VoiceCatalog): SpeechPlayer {
   let finish: (() => void) | null = null;
   return {
     play(clip, onStart) {
@@ -251,6 +228,7 @@ export function createBrowserSpeechPlayer(): SpeechPlayer {
         const chunks = typeof clip === "string" ? splitForSpeech(toSpeechText(clip)) : [];
         let settled = false;
         let started = false;
+        let current: SpeechSynthesisUtterance | null = null;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const settle = (complete: () => void) => {
           if (settled) return;
@@ -260,11 +238,8 @@ export function createBrowserSpeechPlayer(): SpeechPlayer {
           speechSynthesis.cancel();
           complete();
         };
-        const fail = () => settle(() => reject(new SpeechServiceError("playback")));
         const stopThis = () => settle(resolve);
         finish = stopThis;
-        // Some browsers never report an end, which would stall a conversation.
-        const expectWithin = (ms: number) => { clearTimeout(timer); timer = setTimeout(fail, ms); };
 
         // Short pieces, one at a time: Chrome can cut off long utterances.
         const speakFrom = (index: number, voice: SpeechSynthesisVoice | null) => {
@@ -272,20 +247,33 @@ export function createBrowserSpeechPlayer(): SpeechPlayer {
           const chunk = chunks[index];
           if (chunk === undefined) { settle(resolve); return; }
           const utterance = new SpeechSynthesisUtterance(chunk);
+          current = utterance;
+          const fail = () => {
+            if (settled || current !== utterance) return;
+            // An online voice can fail when its service does; finish on the device.
+            const backup = voice && !voice.localService ? catalog.fallback() : null;
+            if (!backup) { settle(() => reject(new SpeechServiceError("playback"))); return; }
+            current = null;
+            speechSynthesis.cancel();
+            speakFrom(index, backup);
+          };
+          // Some browsers never report an end, which would stall a conversation.
+          const expectWithin = (ms: number) => { clearTimeout(timer); timer = setTimeout(fail, ms); };
           utterance.lang = voice?.lang ?? LANGUAGE;
           utterance.voice = voice;
+          utterance.rate = speakingRate(voice);
           utterance.onstart = () => {
-            if (settled) return;
+            if (settled || current !== utterance) return;
             expectWithin(SPEECH_CHUNK_TIMEOUT_MS);
             if (!started) { started = true; onStart(); }
           };
-          utterance.onend = () => speakFrom(index + 1, voice);
+          utterance.onend = () => { if (current === utterance) speakFrom(index + 1, voice); };
           utterance.onerror = fail;
           expectWithin(SPEECH_START_TIMEOUT_MS);
           speechSynthesis.speak(utterance);
         };
         speechSynthesis.cancel();
-        void loadVoices().then((voices) => speakFrom(0, chooseVoice(voices)));
+        void catalog.ready().then((voice) => speakFrom(0, voice));
       });
     },
     stop() { finish?.(); },

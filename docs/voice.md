@@ -115,9 +115,18 @@ uses, so pass that library decoded samples (as `stt.py` does), not files.
 
 ## Hosted voice (`browser` mode)
 
-- **Privacy.** Many browsers send recognition audio to their vendor, and some
+- **Privacy.** Many browsers send recognition audio to their vendor, and online
   voices send the text being read. The panel says so before the microphone is
-  used. OpenWeight receives only text. An on-device English voice is preferred.
+  used, and says whether the current answer voice is online or on the device.
+  OpenWeight receives only text.
+- **Answer voice.** Natural voices are preferred, judged by name because browsers
+  do not report quality. The best ones are often online: in Edge on Windows, 46
+  of 49 English voices are online and natural, and the on-device ones sound
+  older. At equal quality an on-device voice wins. If an online voice fails, the
+  answer finishes with an on-device one. Older voices are slowed by 5%.
+- **Voice settings.** Visitors can choose and preview a voice. Only that choice is
+  stored, in the browser's `localStorage`. A saved voice that is missing from the
+  current browser is replaced by the automatic one.
 - **Support.** Current Chrome, Edge, and Safari offer speech recognition, with
   differences between versions. Firefox does not; visitors see an explanation
   and can still type.
@@ -199,8 +208,10 @@ models. Set `OPENWEIGHT_VOICE_STT_MODEL` to try `small.en`.
 ## Known limitations
 
 - `browser` mode was tested in Chromium with a scripted recognizer and voice,
-  because test browsers have no speech service. Real browser recognition, its
-  accuracy, and hosted latency have not been measured.
+  because test browsers have no speech service. Real recognition worked in a
+  manual check, but its accuracy and hosted latency have not been measured. Speech
+  output was also run in Edge on Windows, where a natural voice started in about
+  0.5 seconds.
 - Stopping a conversation silences it immediately, but GPT-OSS finishes its
   current answer in the background, so the next question may wait.
 - Loudness-based detection cannot tell speech from other sounds. Loud rooms and

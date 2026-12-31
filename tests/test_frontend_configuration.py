@@ -78,7 +78,16 @@ def test_frontend_client_has_no_persistent_token_or_generic_write_surface() -> N
         for path in sorted((ROOT / "frontend/src").rglob("*.ts*"))
     )
 
-    assert "localStorage" not in all_source
+    # The only stored value is the visitor's choice of answer voice.
+    storage_users = {
+        path.name
+        for path in (ROOT / "frontend/src").rglob("*.ts*")
+        if "localStorage" in path.read_text(encoding="utf-8")
+        and "test" not in path.relative_to(ROOT / "frontend/src").parts
+    }
+    assert storage_users == {"voices.ts"}
+    voices = read("frontend/src/voice/voices.ts")
+    assert "oken" not in voices and "api/client" not in voices
     assert "sessionStorage" not in all_source
     assert "execute_sql" not in all_source.lower()
     assert "run_python" not in all_source.lower()

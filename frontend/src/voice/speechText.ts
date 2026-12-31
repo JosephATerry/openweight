@@ -23,18 +23,23 @@ export function toSpeechText(answer: string): string {
   return spoken.join(" ");
 }
 
-/** Whole sentences, breaking longer ones between words. */
+/**
+ * Pieces short enough for every browser. Sentences stay together where they
+ * fit, because each new piece adds a pause and resets the intonation.
+ */
 export function splitForSpeech(text: string, maximum = 200): string[] {
   const pieces: string[] = [];
-  for (const sentence of text.replace(/([.!?;:])\s+/g, "$1\n").split("\n")) {
-    let piece = "";
-    for (const word of sentence.split(/\s+/).filter(Boolean)) {
-      if (piece && piece.length + 1 + word.length > maximum) {
-        pieces.push(piece);
-        piece = word;
-      } else piece = piece ? `${piece} ${word}` : word;
-    }
-    if (piece) pieces.push(piece);
+  let piece = "";
+  const add = (part: string) => {
+    if (piece && piece.length + 1 + part.length > maximum) {
+      pieces.push(piece);
+      piece = part;
+    } else piece = piece ? `${piece} ${part}` : part;
+  };
+  for (const sentence of text.replace(/([.!?])\s+/g, "$1\n").split("\n")) {
+    if (sentence.length <= maximum) { if (sentence) add(sentence); }
+    else sentence.split(/\s+/).filter(Boolean).forEach(add);
   }
+  if (piece) pieces.push(piece);
   return pieces;
 }

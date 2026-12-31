@@ -6,11 +6,17 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 /** Say only what the running service reports; claim less when it is unknown. */
 export function describeProcessing(
   mode: VoiceMode,
+  answerVoice: SpeechSynthesisVoice | null,
   service: ServiceInfoResponse | null,
   hostname: string,
 ): string {
   if (mode === "browser") {
-    return "Your browser handles speech and may send your voice, and the text it reads aloud, to its provider, such as Google, Microsoft, or Apple. OpenWeight receives only the text. Do not share sensitive information.";
+    const reading = !answerVoice
+      ? "Reading answers aloud may also send their text."
+      : answerVoice.localService
+        ? "Your browser reports that the answer voice runs on this device."
+        : "The answer voice is an online service, so answer text is sent to its provider too.";
+    return `Your browser may send your voice to its provider, such as Google, Microsoft, or Apple, to recognize speech. ${reading} OpenWeight receives only text, never audio. Do not share sensitive information.`;
   }
   if (!service) return "Recordings are sent to the OpenWeight server for transcription.";
   if (!LOOPBACK.has(hostname) || service.deployment_profile !== "local") {

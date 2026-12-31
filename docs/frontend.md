@@ -89,7 +89,8 @@ Only public browser configuration belongs in Vite variables:
 Never place signing keys, database credentials, Key Vault values, client
 secrets, or provider tokens in `VITE_*`: Vite embeds them in public assets.
 Bearer tokens are held only in module memory by the API client and are not
-written to `localStorage`. Production identity remains the Microsoft Entra/OIDC
+written to `localStorage`; only the chosen [answer voice](voice.md) is stored
+there. Production identity remains the Microsoft Entra/OIDC
 seam; the frontend does not add a fake password login.
 
 ## Quality commands

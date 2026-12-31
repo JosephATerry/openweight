@@ -7,6 +7,7 @@ import {
 } from "./browserSpeech";
 import { VoiceController } from "./controller";
 import type { VoiceDependencies } from "./controller";
+import { VoiceCatalog } from "./voices";
 
 /** local: the OpenWeight server's own engines. browser: the visitor's browser. */
 export type VoiceMode = "local" | "browser";
@@ -15,6 +16,8 @@ export interface VoiceEngine {
   mode: VoiceMode;
   controller: VoiceController;
   supported: boolean;
+  /** Browser mode only: the voices a visitor can choose from. */
+  catalog?: VoiceCatalog;
 }
 
 export function createVoiceEngine(): VoiceEngine | null {
@@ -33,13 +36,15 @@ export function createVoiceEngine(): VoiceEngine | null {
     });
   }
   if (mode === "browser") {
-    return engine(mode, browserSpeechSupported(), {
+    const catalog = new VoiceCatalog();
+    const browser = engine(mode, browserSpeechSupported(), {
       ...shared,
       openMicrophone: () => openBrowserRecognition(),
-      player: createBrowserSpeechPlayer(),
+      player: createBrowserSpeechPlayer(catalog),
       transcribe: browserTranscript,
       synthesize: async (text) => text,
     });
+    return { ...browser, catalog };
   }
   return null;
 }

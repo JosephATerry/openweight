@@ -7,6 +7,12 @@ import type { ServiceInfoResponse } from "../api/types";
 import type { VoiceState } from "./controller";
 import type { VoiceEngine } from "./engine";
 import { describeProcessing } from "./privacy";
+import { VoiceSettings } from "./VoiceSettings";
+import type { VoiceChoices } from "./voices";
+
+const PREVIEW = "This is how answers will sound. Privileged access must be approved by someone other than the requester.";
+const NO_CHOICES: VoiceChoices = { voices: [], chosen: null, active: null };
+const noVoices = { subscribe: () => () => {}, getState: () => NO_CHOICES };
 
 interface Status { tone: string; icon: LucideIcon; title: string; detail: string; microphoneOn: boolean }
 
@@ -24,7 +30,7 @@ function describeStatus(state: VoiceState, busy: boolean, hasAnswer: boolean): S
     case "transcribing":
       return { tone: "transcribing", icon: FileText, title: "Transcribing", detail: "Turning your speech into text.", microphoneOn: false };
     case "speaking":
-      return { tone: "speaking", icon: Volume2, title: "Speaking", detail: "Reading the answer aloud.", microphoneOn: false };
+      return { tone: "speaking", icon: Volume2, title: "Speaking", detail: "Reading aloud.", microphoneOn: false };
     default:
       return state.phase === "answering" || busy
         ? { tone: "generating", icon: Sparkles, title: "Generating answer", detail: "Finding evidence and checking citations.", microphoneOn: false }
@@ -39,7 +45,8 @@ export function VoicePanel({ engine, busy, answer, turnCount, onNewTopic }: {
   turnCount: number;
   onNewTopic: () => void;
 }) {
-  const { controller, mode, supported } = engine;
+  const { controller, mode, supported, catalog } = engine;
+  const { active: answerVoice } = useSyncExternalStore((catalog ?? noVoices).subscribe, (catalog ?? noVoices).getState);
   const state = useSyncExternalStore(controller.subscribe, controller.getState);
   const [service, setService] = useState<ServiceInfoResponse | null>(null);
   useEffect(() => {
@@ -133,8 +140,11 @@ export function VoicePanel({ engine, busy, answer, turnCount, onNewTopic }: {
           <button type="button" disabled={!available} onClick={onNewTopic}>New topic</button>
         </p>
       ) : null}
+      {supported && catalog ? (
+        <VoiceSettings catalog={catalog} disabled={!available} onPreview={() => void controller.speak(PREVIEW)} />
+      ) : null}
       {supported ? (
-        <p className="voice-panel__privacy"><ShieldCheck aria-hidden="true" />{describeProcessing(mode, service, apiHostname())}</p>
+        <p className="voice-panel__privacy"><ShieldCheck aria-hidden="true" />{describeProcessing(mode, answerVoice, service, apiHostname())}</p>
       ) : null}
     </section>
   );

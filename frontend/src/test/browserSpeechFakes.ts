@@ -28,7 +28,8 @@ export class FakeRecognition {
 
 export class FakeUtterance {
   lang = "";
-  voice: unknown = null;
+  voice: SpeechSynthesisVoice | null = null;
+  rate = 1;
   onstart: (() => void) | null = null;
   onend: (() => void) | null = null;
   onerror: (() => void) | null = null;
@@ -40,14 +41,14 @@ export function voice(name: string, lang: string, localService: boolean, isDefau
   return { name, lang, localService, default: isDefault, voiceURI: name };
 }
 
-export function installBrowserSpeech() {
+export function installBrowserSpeech(voices = [voice("Device", "en-GB", true), voice("Cloud (Natural)", "en-US", false)]) {
   FakeRecognition.sessions = [];
   FakeRecognition.responds = true;
   const spoken: string[] = [];
   const queue: FakeUtterance[] = [];
   const stopTrack = vi.fn();
   const output = {
-    getVoices: () => [voice("Cloud", "en-US", false, true), voice("Device", "en-GB", true)],
+    getVoices: vi.fn(() => voices),
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
     cancel: vi.fn(),
