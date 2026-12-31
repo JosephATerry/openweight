@@ -4,7 +4,8 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { api, apiHostname } from "../api/client";
 import type { ServiceInfoResponse } from "../api/types";
-import type { VoiceController, VoiceState } from "./controller";
+import type { VoiceState } from "./controller";
+import type { VoiceEngine } from "./engine";
 import { describeProcessing } from "./privacy";
 
 interface Status { tone: string; icon: LucideIcon; title: string; detail: string; microphoneOn: boolean }
@@ -31,22 +32,23 @@ function describeStatus(state: VoiceState, busy: boolean, hasAnswer: boolean): S
   }
 }
 
-export function VoicePanel({ controller, supported, busy, answer, turnCount, onNewTopic }: {
-  controller: VoiceController;
-  supported: boolean;
+export function VoicePanel({ engine, busy, answer, turnCount, onNewTopic }: {
+  engine: VoiceEngine;
   busy: boolean;
   answer: string | null;
   turnCount: number;
   onNewTopic: () => void;
 }) {
+  const { controller, mode, supported } = engine;
   const state = useSyncExternalStore(controller.subscribe, controller.getState);
   const [service, setService] = useState<ServiceInfoResponse | null>(null);
   useEffect(() => {
+    if (mode !== "local") return;
     const request = new AbortController();
     // On failure the label keeps its most cautious wording.
     api.serviceInfo(request.signal).then(setService).catch(() => undefined);
     return () => request.abort();
-  }, []);
+  }, [mode]);
 
   const available = state.phase === "idle" && !busy;
   const status = describeStatus(state, busy, Boolean(answer));
@@ -109,7 +111,13 @@ export function VoicePanel({ controller, supported, busy, answer, turnCount, onN
             <span className="voice-status__microphone">{status.microphoneOn ? "Mic on" : "Mic off"}</span>
           </div>
         </>
-      ) : <p>This browser cannot record audio here. Use a current browser on localhost or HTTPS, or type your question.</p>}
+      ) : (
+        <p>
+          {mode === "browser"
+            ? "This browser does not support speech recognition. Use a current version of Chrome, Edge, or Safari, or type your question."
+            : "This browser cannot record audio here. Use a current browser on localhost or HTTPS, or type your question."}
+        </p>
+      )}
       {state.notice ? <p>{state.notice}</p> : null}
       {state.error ? <p className="voice-panel__error" role="alert">{state.error}</p> : null}
       {measured.length ? (
@@ -126,7 +134,7 @@ export function VoicePanel({ controller, supported, busy, answer, turnCount, onN
         </p>
       ) : null}
       {supported ? (
-        <p className="voice-panel__privacy"><ShieldCheck aria-hidden="true" />{describeProcessing(service, apiHostname())}</p>
+        <p className="voice-panel__privacy"><ShieldCheck aria-hidden="true" />{describeProcessing(mode, service, apiHostname())}</p>
       ) : null}
     </section>
   );

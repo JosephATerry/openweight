@@ -20,7 +20,7 @@ export type PolicyStage = "understanding" | "searching" | "generating";
 
 export interface PolicyStreamHandlers {
   onStage?: (stage: PolicyStage) => void;
-  /** Local voice conversations only: how a follow-up was understood. */
+  /** Voice conversations only: how a follow-up was understood. */
   onStandaloneQuestion?: (question: string) => void;
   onAnswerDelta?: (text: string) => void;
 }
@@ -310,7 +310,7 @@ export const api = {
     history: readonly ConversationTurn[],
     handlers: PolicyStreamHandlers,
     signal?: AbortSignal,
-  ) => streamAnswer("/v1/voice/query/stream", { question, history }, handlers, signal),
+  ) => streamAnswer("/v1/policy/conversation/stream", { question, history }, handlers, signal),
   transcribe: async (audio: Blob, signal: AbortSignal) => {
     const response = await voiceRequest(
       "/v1/voice/transcribe", "application/json", audio.type || "audio/webm", audio, signal,

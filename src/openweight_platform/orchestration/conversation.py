@@ -23,6 +23,7 @@ from openweight_platform.backends.base import ModelBackend
 
 
 MAX_CONVERSATION_TURNS = 3
+MAX_CONTEXT_QUESTION_CHARACTERS = 600
 MAX_CONTEXT_ANSWER_CHARACTERS = 600
 MAX_STANDALONE_QUESTION_CHARACTERS = 1_000
 
@@ -48,7 +49,7 @@ def build_follow_up_prompt(
     history: Sequence[ConversationTurn],
 ) -> str:
     turns = "\n\n".join(
-        f"Employee: {turn.question}\n"
+        f"Employee: {turn.question[:MAX_CONTEXT_QUESTION_CHARACTERS]}\n"
         f"Assistant: {turn.answer[:MAX_CONTEXT_ANSWER_CHARACTERS]}"
         for turn in history[-MAX_CONVERSATION_TURNS:]
     )

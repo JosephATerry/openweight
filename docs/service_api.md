@@ -38,6 +38,7 @@ cleanup closes retrieval resources and unloads an initialized backend.
 | `POST` | `/v1/agent/query` | Runs one existing model-routed query and returns a typed, reasoning-free result. |
 | `POST` | `/v1/policy/query` | Retrieves internal policy evidence, generates a grounded answer, validates citations, and returns a typed employee-facing result. |
 | `POST` | `/v1/policy/query/stream` | Streams employee-facing grounded-answer text, then emits the same authoritative typed policy result. |
+| `POST` | `/v1/policy/conversation/stream` | The same stream for a question that may follow up on up to three earlier turns, which are used only to interpret it. Adds a `question` event with the standalone question. Used by [voice](voice.md). |
 | `GET` | `/v1/access-requests` | Lists bounded fictional access-request records; optional status filter and a maximum limit of 100. |
 | `GET` | `/v1/access-requests/{id}` | Returns one typed fictional access-request record. |
 | `POST` | `/v1/actions/access-requests/{id}/proposals` | Validates and pauses one narrow status-change proposal for approval. Performs no write. |

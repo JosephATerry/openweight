@@ -172,7 +172,9 @@ The Environment must define non-secret variables `AZURE_CLIENT_ID`,
 `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`,
 `AZURE_CONTAINER_REGISTRY`, `AZURE_CONTAINER_APP`,
 `AZURE_FRONTEND_STORAGE_ACCOUNT`, and `AZURE_FRONTEND_URL`. The last two come
-from reviewed Terraform outputs and contain no credential. No Azure client
+from reviewed Terraform outputs and contain no credential. The optional
+`AZURE_FRONTEND_VOICE_MODE` turns on [browser voice](voice.md) when set to
+`browser`. No Azure client
 secret, storage key, deployment token, registry password, database credential,
 or HF token enters GitHub Actions.
 

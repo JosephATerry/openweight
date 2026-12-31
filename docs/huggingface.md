@@ -106,6 +106,9 @@ narrows both whole-application Host validation and MCP transport Host/Origin
 validation. It is intentionally blank for the loopback-only local smoke
 profile.
 
+The optional Space variable `VITE_VOICE_MODE=browser` shows voice controls that
+use the visitor's browser. It is a build setting; see [voice.md](voice.md).
+
 With no `HF_TOKEN`, the container remains alive and ready for retrieval,
 navigation, and the synthetic governance workflow. Service metadata reports
 inference as unconfigured, and a policy generation attempt fails safely without

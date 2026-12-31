@@ -283,6 +283,7 @@ SLAs, or universal exactly-once execution.
 
 - [Frontend and product UX](docs/frontend.md)
 - [Service API and grounded-policy contracts](docs/service_api.md)
+- [Voice AI: local and browser modes](docs/voice.md)
 - [Approval durability and transactional replay protection](docs/approval_durability.md)
 - [Authentication, authorization, and security](docs/security.md)
 - [Model Context Protocol interface](docs/mcp.md)

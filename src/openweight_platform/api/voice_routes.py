@@ -1,17 +1,15 @@
-"""Local-only voice endpoints. Registered only when voice is enabled."""
+"""Local-only speech endpoints. Registered only when voice is enabled."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import StreamingResponse
 
 from openweight_platform.api.contracts import (
     ApiErrorResponse,
-    ConversationQueryRequest,
     SpeechRequest,
     TranscriptionResponse,
 )
@@ -25,7 +23,6 @@ from openweight_platform.api.errors import (
     VoiceDependencyError,
     VoiceTimeoutError,
 )
-from openweight_platform.orchestration.conversation import ConversationTurn
 from openweight_platform.voice.errors import (
     InvalidAudioError,
     InvalidSpeechTextError,
@@ -74,9 +71,7 @@ def register_voice_routes(
     application: FastAPI,
     *,
     voice: VoiceService,
-    query_dependencies: Sequence[Any],
     speech_dependencies: Sequence[Any],
-    policy_events: Callable[[Request, AsyncIterator[Any]], StreamingResponse],
     request_id: Callable[[Request], str],
 ) -> None:
     errors: dict[int | str, dict[str, Any]] = {
@@ -129,26 +124,6 @@ def register_voice_routes(
                 "Cache-Control": "no-store",
                 SYNTHESIS_MS_HEADER: f"{speech.synthesis_seconds * 1_000:.1f}",
             },
-        )
-
-    @application.post(
-        "/v1/voice/query/stream",
-        tags=["voice"],
-        summary="Stream one grounded answer that may follow up on recent turns",
-        response_class=StreamingResponse,
-        dependencies=list(query_dependencies),
-    )
-    async def conversation_query(
-        body: ConversationQueryRequest, request: Request
-    ) -> StreamingResponse:
-        platform = request.app.state.runtime
-        return policy_events(
-            request,
-            platform.stream_conversation(
-                body.question,
-                [ConversationTurn(t.question, t.answer) for t in body.history],
-                request_id=request_id(request),
-            ),
         )
 
 

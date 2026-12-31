@@ -101,7 +101,7 @@ export function installMockApi(options: MockApiOptions = {}) {
         : { status: "error", error: { code: options.transcribeErrorCode, message: "raw-private-detail" } };
     } else if (url.pathname === "/v1/voice/synthesize") {
       return new Response("RIFF", { status: 200, headers: { "Content-Type": "audio/wav" } });
-    } else if (url.pathname === "/v1/policy/query/stream" || url.pathname === "/v1/voice/query/stream") {
+    } else if (url.pathname === "/v1/policy/query/stream" || url.pathname === "/v1/policy/conversation/stream") {
       status = options.queryStatus ?? 200;
       if (status !== 200) {
         payload = {

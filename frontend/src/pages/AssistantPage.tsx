@@ -15,8 +15,7 @@ import type { ConversationTurn, PolicyQueryResponse } from "../api/types";
 import { ErrorState } from "../components/StatePanel";
 import { PolicyAnswer, PolicyCitationLink } from "../components/PolicyAnswer";
 import type { PolicyCitation } from "../components/PolicyAnswer";
-import { createSpeechPlayer, openMicrophone, voiceSupported } from "../voice/audio";
-import { VoiceController } from "../voice/controller";
+import { createVoiceEngine } from "../voice/engine";
 import { VoicePanel } from "../voice/VoicePanel";
 
 const SUGGESTED_QUERIES = [
@@ -27,19 +26,6 @@ const SUGGESTED_QUERIES = [
 
 const MAX_TURNS = 3;
 
-// Voice is a build-time option for local use; hosted builds leave it unset.
-function createVoice(): VoiceController | null {
-  if (import.meta.env.VITE_VOICE_ENABLED !== "true") return null;
-  return new VoiceController({
-    openMicrophone,
-    player: createSpeechPlayer(),
-    transcribe: api.transcribe,
-    synthesize: api.synthesize,
-    isHidden: () => document.hidden,
-    now: () => performance.now(),
-  });
-}
-
 export function AssistantPage() {
   const [question, setQuestion] = useState("");
   const [response, setResponse] = useState<PolicyQueryResponse | null>(null);
@@ -48,7 +34,8 @@ export function AssistantPage() {
   const [stage, setStage] = useState<PolicyStage | null>(null);
   const [streamedAnswer, setStreamedAnswer] = useState("");
   const activeRequest = useRef<AbortController | null>(null);
-  const [voice] = useState(createVoice);
+  const [engine] = useState(createVoiceEngine);
+  const voice = engine?.controller;
   const [understoodAs, setUnderstoodAs] = useState<string | null>(null);
   const [turnCount, setTurnCount] = useState(0);
   const turns = useRef<ConversationTurn[]>([]);
@@ -68,7 +55,9 @@ export function AssistantPage() {
     targetId: `policy-evidence-${index}`,
   }));
 
-  async function runQuery(text: string, signal?: AbortSignal): Promise<PolicyQueryResponse> {
+  async function runQuery(text: string, spoken: boolean, signal?: AbortSignal): Promise<PolicyQueryResponse> {
+    // Typed questions keep the original workflow unless they follow a spoken one.
+    const conversational = spoken || turns.current.length > 0;
     setSubmitting(true);
     setError(null);
     setResponse(null);
@@ -86,7 +75,7 @@ export function AssistantPage() {
       onStandaloneQuestion: (value: string) => setUnderstoodAs(value === text ? null : value),
     };
     try {
-      const completed = voice
+      const completed = conversational
         ? await api.streamConversation(text, turns.current, handlers, controller.signal)
         : await api.streamPolicy(text, handlers, controller.signal);
       setResponse(completed);
@@ -94,7 +83,7 @@ export function AssistantPage() {
       setStage(null);
       if (voice) {
         voice.recordTimings({ answerMs: performance.now() - startedAt });
-        if (completed.status === "answered") {
+        if (conversational && completed.status === "answered") {
           turns.current = [...turns.current, { question: text, answer: completed.answer }].slice(-MAX_TURNS);
           setTurnCount(turns.current.length);
         }
@@ -125,7 +114,7 @@ export function AssistantPage() {
     const speakAnswer = askedByVoice.current;
     askedByVoice.current = false;
     try {
-      const completed = await runQuery(normalized);
+      const completed = await runQuery(normalized, speakAnswer);
       if (speakAnswer) void voice?.speak(completed.answer);
     } catch {
       // runQuery has already shown the failure.
@@ -145,7 +134,7 @@ export function AssistantPage() {
       },
       ask: async (text, signal) => {
         setQuestion(text);
-        return (await runQuery(text, signal)).answer;
+        return (await runQuery(text, true, signal)).answer;
       },
     });
   });
@@ -193,10 +182,9 @@ export function AssistantPage() {
               </div>
             </div>
           </form>
-          {voice ? (
+          {engine ? (
             <VoicePanel
-              controller={voice}
-              supported={voiceSupported()}
+              engine={engine}
               busy={submitting}
               answer={response?.answer ?? null}
               turnCount={turnCount}

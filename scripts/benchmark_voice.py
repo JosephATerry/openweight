@@ -49,7 +49,7 @@ def turn(client: httpx.Client, question: str, history: list[dict]) -> dict:
     first_text = result = None
     event = ""
     with client.stream(
-        "POST", "/v1/voice/query/stream", json={"question": heard, "history": history}
+        "POST", "/v1/policy/conversation/stream", json={"question": heard, "history": history}
     ) as stream:
         stream.raise_for_status()
         for line in stream.iter_lines():

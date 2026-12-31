@@ -19,7 +19,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DATABASE_NAMES = ("POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD")
 # Kept apart from frontend/dist, which deployment builds use without voice.
-FRONTEND = ROOT / ".cache/voice-frontend"
+FRONTENDS = {
+    "local": ROOT / ".cache/voice-frontend",
+    "browser": ROOT / ".cache/voice-frontend-browser",
+}
 INHERITED = ("PATH", "HOME", "LANG", "LD_LIBRARY_PATH")
 
 
@@ -56,9 +59,16 @@ def main() -> None:
     )
     parser.add_argument("--port", default="8000")
     parser.add_argument("--api-only", action="store_true")
+    parser.add_argument(
+        "--voice-mode",
+        choices=sorted(FRONTENDS),
+        default="local",
+        help="'browser' previews hosted voice, which uses no local speech model",
+    )
     arguments = parser.parse_args()
 
-    if not arguments.api_only and not (FRONTEND / "index.html").is_file():
+    frontend = FRONTENDS[arguments.voice_mode]
+    if not arguments.api_only and not (frontend / "index.html").is_file():
         raise SystemExit("Build the voice frontend first; see docs/voice.md.")
 
     environment = {key: os.environ[key] for key in INHERITED if key in os.environ}
@@ -72,8 +82,8 @@ def main() -> None:
         OPENWEIGHT_DEPLOYMENT_PROFILE="local",
         OPENWEIGHT_API_HOST="127.0.0.1",
         OPENWEIGHT_API_PORT=arguments.port,
-        OPENWEIGHT_VOICE_ENABLED="true",
-        OPENWEIGHT_FRONTEND_DIST_DIR=str(FRONTEND),
+        OPENWEIGHT_VOICE_ENABLED="true" if arguments.voice_mode == "local" else "false",
+        OPENWEIGHT_FRONTEND_DIST_DIR=str(frontend),
         OPENWEIGHT_FRONTEND_ENABLED="false" if arguments.api_only else "true",
     )
     os.chdir(ROOT)

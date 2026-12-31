@@ -436,6 +436,7 @@ jobs:
           VITE_COLD_START_GATE: "true"
           VITE_DEMO_MODE: "true"
           VITE_STATIC_HOSTING: "true"
+          VITE_VOICE_MODE: ${{ vars.AZURE_FRONTEND_VOICE_MODE }}
         run: |
           npm ci --ignore-scripts
           npm run build

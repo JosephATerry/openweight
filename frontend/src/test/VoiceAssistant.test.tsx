@@ -1,11 +1,12 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App";
 import type { ServiceInfoResponse } from "../api/types";
 import { describeProcessing } from "../voice/privacy";
+import { installBrowserSpeech } from "./browserSpeechFakes";
 import { installMockApi } from "./mockApi";
 
 const audio = vi.hoisted(() => ({
@@ -26,9 +27,9 @@ vi.mock("../voice/audio", () => ({
   createSpeechPlayer: () => ({ play: audio.play, stop: () => {} }),
 }));
 
-function renderVoice(enabled = "true") {
+function renderVoice(mode = "local") {
   vi.stubEnv("VITE_DEMO_MODE", "true");
-  vi.stubEnv("VITE_VOICE_ENABLED", enabled);
+  vi.stubEnv("VITE_VOICE_MODE", mode);
   render(<MemoryRouter initialEntries={["/assistant"]}><App /></MemoryRouter>);
 }
 
@@ -39,6 +40,7 @@ async function recordQuestion(user: ReturnType<typeof userEvent.setup>) {
 
 describe("voice on the assistant page", () => {
   beforeEach(() => { audio.supported = true; });
+  afterEach(() => { vi.unstubAllGlobals(); });
 
   it("is absent unless the build enables it", () => {
     installMockApi();
@@ -63,7 +65,7 @@ describe("voice on the assistant page", () => {
     expect(await screen.findByText("Citations validated against retrieved evidence")).toBeInTheDocument();
     await waitFor(() => expect(audio.play).toHaveBeenCalledTimes(1));
     expect(calls).toContainEqual({
-      path: "/v1/voice/query/stream", method: "POST", body: { question: "What governs access?", history: [] },
+      path: "/v1/policy/conversation/stream", method: "POST", body: { question: "What governs access?", history: [] },
     });
     expect(screen.getByLabelText("Response timings")).toHaveTextContent("Speech");
   });
@@ -79,17 +81,25 @@ describe("voice on the assistant page", () => {
       await screen.findByText("Citations validated against retrieved evidence");
     };
     const histories = () => calls
-      .filter((call) => call.path === "/v1/voice/query/stream")
+      .filter((call) => call.path === "/v1/policy/conversation/stream")
       .map((call) => (call.body as { history: unknown[] }).history.length);
 
+    // A typed question keeps the original workflow and stays silent.
+    await ask("Typed?");
+    expect(calls.map((call) => call.path)).toContain("/v1/policy/query/stream");
+    expect(histories()).toEqual([]);
+    expect(audio.play).not.toHaveBeenCalled();
+
+    await recordQuestion(user);
+    await waitFor(() => expect(screen.getByLabelText("Question")).toHaveValue("What governs access?"));
     await ask("First?");
-    expect(audio.play).not.toHaveBeenCalled(); // typed questions stay silent
     await ask("Who approves it?");
     expect(screen.getByText("Who approves privileged access?")).toBeInTheDocument();
     expect(histories()).toEqual([0, 1]);
     await user.click(screen.getByRole("button", { name: "New topic" }));
     await ask("Unrelated?");
-    expect(histories()).toEqual([0, 1, 0]);
+    expect(histories()).toEqual([0, 1]);
+    expect(calls.at(-1)).toMatchObject({ path: "/v1/policy/query/stream", body: { question: "Unrelated?" } });
   });
 
   it("shows safe voice errors and keeps typing available", async () => {
@@ -141,12 +151,12 @@ describe("voice on the assistant page", () => {
     const service = {
       deployment_profile: "local", backend: "gpt-oss", inference_provider: "local_transformers",
     } as ServiceInfoResponse;
-    expect(describeProcessing(service, "localhost")).toContain("Speech and answers are processed on this computer");
-    expect(describeProcessing({ ...service, backend: "muse-glimmer" }, "localhost")).toContain("configured model service");
+    expect(describeProcessing("local", service, "localhost")).toContain("Speech and answers are processed on this computer");
+    expect(describeProcessing("local", { ...service, backend: "muse-glimmer" }, "localhost")).toContain("configured model service");
     for (const label of [
-      describeProcessing(null, "localhost"),
-      describeProcessing(service, "voice.example.test"),
-      describeProcessing({ ...service, deployment_profile: "azure" }, "localhost"),
+      describeProcessing("local", null, "localhost"),
+      describeProcessing("local", service, "voice.example.test"),
+      describeProcessing("local", { ...service, deployment_profile: "azure" }, "localhost"),
     ]) expect(label).not.toContain("this computer");
   });
 
@@ -155,5 +165,39 @@ describe("voice on the assistant page", () => {
     installMockApi();
     renderVoice();
     expect(screen.getByText(/This browser cannot record audio here/)).toBeInTheDocument();
+  });
+
+  it("keeps the same workflow when the browser handles speech", async () => {
+    const browser = installBrowserSpeech();
+    const { calls } = installMockApi();
+    const user = userEvent.setup();
+    renderVoice("browser");
+    const panel = within(screen.getByRole("region", { name: "Ask by voice" }));
+    expect(panel.getByText(/may send your voice/)).toBeInTheDocument();
+
+    await user.click(panel.getByRole("button", { name: "Start conversation" }));
+    await panel.findByText("Mic on");
+    act(() => {
+      browser.sessions[0]?.hear("what governs access");
+      browser.sessions[0]?.end();
+    });
+
+    expect(await screen.findByText("Citations validated against retrieved evidence")).toBeInTheDocument();
+    await waitFor(() => expect(browser.spoken).toEqual(["Privileged access requires explicit approval and evidence."]));
+    expect(panel.getByText("Mic off")).toBeInTheDocument();
+    expect(calls).toContainEqual({
+      path: "/v1/policy/conversation/stream", method: "POST", body: { question: "what governs access", history: [] },
+    });
+    expect(calls.some((call) => call.path.startsWith("/v1/voice/"))).toBe(false);
+    expect(panel.getByLabelText("Response timings")).not.toHaveTextContent("Transcription");
+    await user.click(panel.getByRole("button", { name: "End conversation" }));
+  });
+
+  it("explains a browser without speech recognition", () => {
+    installMockApi();
+    renderVoice("browser");
+    expect(screen.getByText(/does not support speech recognition/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start conversation" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Question")).toBeEnabled();
   });
 });

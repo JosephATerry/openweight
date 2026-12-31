@@ -23,6 +23,7 @@ from openweight_platform.api.contracts import (
     AccessRequestDetailResponse,
     AccessRequestListResponse,
     AccessRequestRecord,
+    ConversationQueryRequest,
     AccessRequestStatusProposalRequest,
     AgentQueryRequest,
     AgentQueryResponse,
@@ -75,6 +76,7 @@ from openweight_platform.api.security import (
     TokenVerifier,
 )
 from openweight_platform.api.voice_routes import register_voice_routes
+from openweight_platform.orchestration.conversation import ConversationTurn
 from openweight_platform.mcp.server import (
     create_mcp_asgi_app,
     create_mcp_server,
@@ -1036,18 +1038,41 @@ def create_app(
             action_result=safe_json_value(outcome.action_result),
         )
 
+    # Text only, so hosted browser speech can use it. One lease covers the whole
+    # turn, including the extra model call that rewrites a follow-up.
+    @application.post(
+        "/v1/policy/conversation/stream",
+        tags=["policy"],
+        summary="Stream one grounded answer that may follow up on recent turns",
+        response_class=StreamingResponse,
+        dependencies=[
+            Depends(require_permission("agent.query")),
+            Depends(require_application_ready),
+        ],
+    )
+    async def stream_policy_conversation(
+        body: ConversationQueryRequest,
+        request: Request,
+    ) -> StreamingResponse:
+        platform = get_runtime(request)
+        peer_host = request.client.host if request.client is not None else None
+        lease = public_demo_gate.acquire(peer_host)
+
+        return policy_event_stream(
+            request,
+            platform.stream_conversation(
+                body.question,
+                [ConversationTurn(t.question, t.answer) for t in body.history],
+                request_id=_request_id(request),
+            ),
+            lease,
+        )
+
     if voice_service is not None:
         register_voice_routes(
             application,
             voice=voice_service,
             speech_dependencies=[Depends(require_permission("agent.query"))],
-            query_dependencies=[
-                Depends(require_permission("agent.query")),
-                Depends(require_application_ready),
-            ],
-            policy_events=lambda request, source: policy_event_stream(
-                request, source, PublicDemoInferenceLease(None)
-            ),
             request_id=_request_id,
         )
 

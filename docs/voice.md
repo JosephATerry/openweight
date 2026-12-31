@@ -1,19 +1,29 @@
-# Local Voice AI
+# Voice AI
 
-Optional, local-only voice for the Policy & Evidence page: ask by microphone,
-get the same cited written answer, and hear it spoken. It is turn-based. It is
-not real-time streaming, and you cannot interrupt it by talking.
+Optional voice for the Policy & Evidence page: ask by microphone, get the same
+cited written answer, and hear it spoken. It is turn-based. It is not real-time
+streaming, and you cannot interrupt it by talking.
 
-Voice is off by default and is not part of the Azure or Hugging Face
-deployments. The API rejects `OPENWEIGHT_VOICE_ENABLED` outside the `local`
-profile, and the controls appear only in a build with `VITE_VOICE_ENABLED=true`.
+Voice is hidden unless a build sets `VITE_VOICE_MODE`:
+
+| Mode | Speech recognition and voice | Intended for |
+|---|---|---|
+| empty (default) | None; the page is unchanged | Any build |
+| `local` | Faster-Whisper and Piper on your computer. Also needs `OPENWEIGHT_VOICE_ENABLED=true`, which the API rejects outside the `local` profile | Private local use |
+| `browser` | The visitor's own browser (Web Speech API) | Azure and Hugging Face |
+
+Both modes share one interface, controller, and answer workflow. Hosted images
+contain no speech model or speech library.
 
 ## How a spoken question is answered
+
+This is `local` mode. In `browser` mode the browser replaces the first and last
+steps, and OpenWeight receives only text.
 
 ```text
 microphone -> browser recording (WebM/Opus)
   -> POST /v1/voice/transcribe      Faster-Whisper on the CPU
-  -> POST /v1/voice/query/stream    LangGraph conversation workflow
+  -> POST /v1/policy/conversation/stream   LangGraph workflow
        understand_follow_up         only when there are earlier turns
        grounded_answer              existing retrieval, GPT-OSS, citation check
   -> POST /v1/voice/synthesize      Piper, only after citations validate
@@ -25,12 +35,15 @@ microphone -> browser recording (WebM/Opus)
   "Understood as". They are never evidence: every answer is retrieved and
   citation-checked from scratch, and can still abstain. The server stores no
   conversation.
+- **Typed questions.** They keep the original workflow and answer length unless
+  they follow a spoken question.
 - **Manual mode.** The transcript goes into the question box for correction and
   is sent only when you ask. Typed questions are not spoken unless you select
   Play answer.
 - **Hands-free mode.** Listen, transcribe, answer, speak, listen again. A
   question ends after 1.2 seconds of quiet, judged by loudness relative to the
-  room; Whisper's speech detector then rejects clips without speech.
+  room; Whisper's speech detector then rejects clips without speech. In `browser`
+  mode the browser decides, with a two-second limit on silence.
 - **Echo prevention.** The microphone is off from the end of a question until
   0.4 seconds after playback, in addition to the browser's echo cancellation.
 - **Ending.** Conversations end on request, after 45 seconds without speech,
@@ -48,13 +61,13 @@ microphone -> browser recording (WebM/Opus)
 | `evaluation.py` | Word error rate (WER). |
 
 The conversation graph is `orchestration/conversation.py`, the endpoints are
-`api/voice_routes.py`, and the browser code is `frontend/src/voice/`.
+`api/app.py` (conversation) and `api/voice_routes.py` (local speech), and the browser code is `frontend/src/voice/`.
 
-Audio is held in memory and never written to disk or logged. Uploads are
+In `local` mode, audio is held in memory and never written to disk or logged. Uploads are
 limited to 5 MB and 60 seconds; duration is checked while decoding because a
 small compressed file can expand to hours of audio.
 
-## Installation
+## Local installation
 
 Use a virtual environment that already has `requirements.txt`, then:
 
@@ -83,7 +96,7 @@ demo with a local PostgreSQL container that already holds the policy index:
 
 ```bash
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/w" -w /w/frontend \
-  -e VITE_VOICE_ENABLED=true -e VITE_DEMO_MODE=true node:22.23.2-bookworm-slim \
+  -e VITE_VOICE_MODE=local -e VITE_DEMO_MODE=true node:22.23.2-bookworm-slim \
   sh -c "npm ci --ignore-scripts && npm run build -- --outDir ../.cache/voice-frontend"
 docker start openweight-policy-manual-postgres
 .venv/bin/python scripts/run_voice_demo.py
@@ -100,6 +113,39 @@ error; it never triggers a download at runtime.
 PyAV 19 removed an option that Faster-Whisper 1.2.1's own file decoder still
 uses, so pass that library decoded samples (as `stt.py` does), not files.
 
+## Hosted voice (`browser` mode)
+
+- **Privacy.** Many browsers send recognition audio to their vendor, and some
+  voices send the text being read. The panel says so before the microphone is
+  used. OpenWeight receives only text. An on-device English voice is preferred.
+- **Support.** Current Chrome, Edge, and Safari offer speech recognition, with
+  differences between versions. Firefox does not; visitors see an explanation
+  and can still type.
+- **Cost and limits.** No new service or key. The conversation endpoint uses the
+  same access rule and per-visitor limit as typed questions. A follow-up makes
+  one extra model call to understand the question, so it uses more metered
+  inference than a first question.
+- **Azure sleep.** Voice changes nothing about scale-to-zero or the wake-up
+  screen.
+
+To preview it locally, build with `VITE_VOICE_MODE=browser` and
+`--outDir ../.cache/voice-frontend-browser`, then run
+`scripts/run_voice_demo.py --voice-mode browser` and use Chrome or Edge.
+
+### Turning it on and off
+
+Merging does not turn voice on. Each site has its own switch, read at build time:
+
+| Site | Switch | Takes effect |
+|---|---|---|
+| Hugging Face | Space variable `VITE_VOICE_MODE=browser` | When the Space rebuilds |
+| Azure | Variable `AZURE_FRONTEND_VOICE_MODE=browser` in the `azure-production` GitHub environment | At the next approved deployment, which publishes the static site |
+
+Deploy the backend no later than the frontend, because voice needs
+`/v1/policy/conversation/stream`; the existing Azure workflow already does so.
+To turn voice off, remove the variable and rebuild. To undo a release, follow
+[ci_cd.md](ci_cd.md). There is no database change to reverse.
+
 ## Licensing
 
 | Component | License | Consequence |
@@ -114,7 +160,7 @@ so that small script is included there, but Piper itself is not. Distributing
 Piper with this project would need a license review first; this is not legal
 advice.
 
-## Measurements
+## Local measurements
 
 2026-12-31, Intel i9-10900K and RTX 3090 under WSL2. Questions were synthetic
 and spoken by Piper, which is far clearer than a real microphone.
@@ -152,11 +198,14 @@ models. Set `OPENWEIGHT_VOICE_STT_MODEL` to try `small.en`.
 
 ## Known limitations
 
+- `browser` mode was tested in Chromium with a scripted recognizer and voice,
+  because test browsers have no speech service. Real browser recognition, its
+  accuracy, and hosted latency have not been measured.
 - Stopping a conversation silences it immediately, but GPT-OSS finishes its
   current answer in the background, so the next question may wait.
 - Loudness-based detection cannot tell speech from other sounds. Loud rooms and
   long mid-sentence pauses can end a question late or early.
-- The browser workflow was tested in Chromium with a recorded question as its
+- The `local` workflow was tested in Chromium with a recorded question as its
   microphone. Real microphones, loudspeaker echo, accents, Firefox, and Safari
   have not been tested.
 - English only.

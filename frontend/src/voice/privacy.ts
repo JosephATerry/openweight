@@ -1,12 +1,17 @@
 import type { ServiceInfoResponse } from "../api/types";
+import type { VoiceMode } from "./engine";
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** Say only what the running service reports; claim less when it is unknown. */
 export function describeProcessing(
+  mode: VoiceMode,
   service: ServiceInfoResponse | null,
   hostname: string,
 ): string {
+  if (mode === "browser") {
+    return "Your browser handles speech and may send your voice, and the text it reads aloud, to its provider, such as Google, Microsoft, or Apple. OpenWeight receives only the text. Do not share sensitive information.";
+  }
   if (!service) return "Recordings are sent to the OpenWeight server for transcription.";
   if (!LOOPBACK.has(hostname) || service.deployment_profile !== "local") {
     return "Speech is processed on the OpenWeight server. Recordings are not saved.";

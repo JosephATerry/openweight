@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import httpx
@@ -132,7 +133,7 @@ def events(response: httpx.Response) -> list[tuple[str, dict]]:
 
 def converse(store: FakePolicyStore, backend: FakePolicyBackend, **body: object):
     application = voice_app(FakeVoice(), runtime_with(store, backend))
-    return events(post(application, "/v1/voice/query/stream", json=body))
+    return events(post(application, "/v1/policy/conversation/stream", json=body))
 
 
 # --- LangGraph conversation workflow -------------------------------------
@@ -236,7 +237,7 @@ def test_conversation_request_bounds_history() -> None:
     application = voice_app(FakeVoice())
     response = post(
         application,
-        "/v1/voice/query/stream",
+        "/v1/policy/conversation/stream",
         json={"question": "q", "history": HISTORY * 4},
     )
     assert response.status_code == 422
@@ -335,6 +336,67 @@ def test_hosted_profiles_reject_voice(profile: str) -> None:
     )
     paths = create_app(settings=configured).openapi()["paths"]
     assert not [path for path in paths if "voice" in path]
+    assert "/v1/policy/conversation/stream" in paths
+
+
+def test_hosted_conversations_share_the_public_inference_limit() -> None:
+    """A follow-up must not be a way around the metered-inference limit."""
+
+    configured = settings(
+        OPENWEIGHT_VOICE_ENABLED="false",
+        OPENWEIGHT_DEPLOYMENT_PROFILE="huggingface",
+        OPENWEIGHT_BACKEND="gpt-oss",
+        OPENWEIGHT_HF_RATE_LIMIT_REQUESTS="2",
+        OPENWEIGHT_MCP_ENABLED="false",
+    )
+    assert configured.uses_huggingface_inference
+    application = create_app(
+        settings=configured,
+        runtime=quiet(runtime_with(FakePolicyStore([]), ScriptedBackend())),
+    )
+
+    async def perform() -> list[int]:
+        async with application.router.lifespan_context(application):
+            transport = httpx.ASGITransport(app=application)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://testserver"
+            ) as client:
+                return [
+                    (await client.post(path, json={"question": "What is required?"})).status_code
+                    for path in (
+                        "/v1/policy/conversation/stream",
+                        "/v1/policy/query/stream",
+                        "/v1/policy/conversation/stream",
+                    )
+                ]
+
+    assert asyncio.run(perform()) == [200, 200, 429]
+
+
+def test_public_visitors_can_converse_but_other_tokens_are_still_checked() -> None:
+    configured = settings(
+        OPENWEIGHT_VOICE_ENABLED="false",
+        OPENWEIGHT_AUTH_ENABLED="true",
+        OPENWEIGHT_AUTH_ISSUER="https://issuer.example.test/",
+        OPENWEIGHT_AUTH_AUDIENCE="api://openweight",
+        OPENWEIGHT_AUTH_JWKS_URL="https://issuer.example.test/keys",
+    )
+
+    def status(public_read: bool, headers: dict[str, str]) -> int:
+        application = create_app(
+            settings=replace(configured, public_read_enabled=public_read),
+            runtime=quiet(runtime_with(FakePolicyStore([]), ScriptedBackend())),
+        )
+        return post(
+            application,
+            "/v1/policy/conversation/stream",
+            json={"question": "What is required?"},
+            headers=headers,
+        ).status_code
+
+    assert status(True, {}) == 200
+    assert status(False, {}) == 401
+    assert status(True, {"Authorization": "Basic nope"}) == 401
 
 
 def test_voice_is_off_by_default() -> None:

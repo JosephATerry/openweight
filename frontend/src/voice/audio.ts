@@ -1,19 +1,27 @@
 // Thin wrappers around browser audio. All decisions live in controller.ts.
 
+import type { EndpointDecision } from "./endpointing";
+
+/** A recording from the local engines, or text from the browser's own. */
+export type SpeechClip = Blob | string;
+
 export interface Microphone {
-  startClip(): void;
-  finishClip(): Promise<Blob>;
+  /** Continuous clips run until finished, however long the speaker pauses. */
+  startClip(continuous?: boolean): void;
+  finishClip(): Promise<SpeechClip>;
   discardClip(): void;
   /** While disabled the browser supplies silence: nothing can be captured. */
   setEnabled(enabled: boolean): void;
   /** Current loudness as RMS, from 0 to 1. */
   level(): number;
+  /** Present when the engine finds the end of speech itself. Throws if it failed. */
+  poll?(now: number): EndpointDecision;
   close(): void;
 }
 
 export interface SpeechPlayer {
   /** Resolves when playback ends or is stopped. */
-  play(audio: Blob, onStart: () => void): Promise<void>;
+  play(clip: SpeechClip, onStart: () => void): Promise<void>;
   stop(): void;
 }
 
@@ -92,10 +100,11 @@ export async function openMicrophone(onLost: () => void): Promise<Microphone> {
 export function createSpeechPlayer(): SpeechPlayer {
   let finish: (() => void) | null = null;
   return {
-    play(audio, onStart) {
+    play(clip, onStart) {
       finish?.();
+      if (typeof clip === "string") return Promise.reject(new Error("Nothing to play"));
       return new Promise((resolve, reject) => {
-        const url = URL.createObjectURL(audio);
+        const url = URL.createObjectURL(clip);
         const element = new Audio(url);
         // Each clip settles itself once: a late event from an earlier clip
         // must not end the one now playing.

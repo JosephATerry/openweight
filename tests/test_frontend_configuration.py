@@ -99,6 +99,7 @@ def test_docker_builds_static_assets_without_node_in_the_runtime_stage() -> None
     assert "node:22.23.2-bookworm-slim" in builder
     assert "npm ci --ignore-scripts" in builder
     assert "ARG VITE_DEMO_MODE=false" in builder
+    assert "ARG VITE_VOICE_MODE=\n" in builder  # voice stays hidden by default
     assert "npm run build" in builder
     assert "COPY --from=frontend-build" in runtime
     assert "npm " not in runtime

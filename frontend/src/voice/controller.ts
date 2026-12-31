@@ -5,8 +5,8 @@
 // so the app cannot hear itself. The cost is that talking cannot interrupt it.
 
 import { ApiError } from "../api/client";
-import type { TranscriptionResponse } from "../api/types";
-import type { Microphone, SpeechPlayer } from "./audio";
+import type { Microphone, SpeechClip, SpeechPlayer } from "./audio";
+import { SpeechServiceError } from "./browserSpeech";
 import { EndpointDetector } from "./endpointing";
 
 export type VoicePhase =
@@ -34,8 +34,8 @@ export interface VoiceState {
 export interface VoiceDependencies {
   openMicrophone: (onLost: () => void) => Promise<Microphone>;
   player: SpeechPlayer;
-  transcribe: (audio: Blob, signal: AbortSignal) => Promise<TranscriptionResponse>;
-  synthesize: (text: string, signal: AbortSignal) => Promise<Blob>;
+  transcribe: (clip: SpeechClip, signal: AbortSignal) => Promise<{ text: string }>;
+  synthesize: (text: string, signal: AbortSignal) => Promise<SpeechClip>;
   isHidden: () => boolean;
   now: () => number;
 }
@@ -75,6 +75,16 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** Stop waiting as soon as the user stops, even if the browser is slow. */
+function interruptible<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const cancel = () => reject(aborted());
+    if (signal.aborted) cancel();
+    signal.addEventListener("abort", cancel, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+  });
+}
+
 export function describeVoiceError(reason: unknown): string {
   if (reason instanceof DOMException) {
     if (reason.name === "NotAllowedError") {
@@ -83,7 +93,17 @@ export function describeVoiceError(reason: unknown): string {
     if (reason.name === "NotFoundError") return "No microphone was found. You can still type your question.";
     if (reason.name === "NotReadableError") return "The microphone is being used by another application.";
   }
+  if (reason instanceof SpeechServiceError) {
+    if (reason.code === "not-allowed" || reason.code === "service-not-allowed") {
+      return "Your browser blocked speech recognition. Allow the microphone in its site settings, or type your question.";
+    }
+    if (reason.code === "network") return "Your browser could not reach its speech recognition service. You can still type your question.";
+    if (reason.code === "audio-capture") return "The microphone could not be used. You can still type your question.";
+    if (reason.code === "playback") return "Your browser could not read the answer aloud. The written answer is still available.";
+    return "Your browser's speech recognition stopped working. Try current Chrome, Edge, or Safari, or type your question.";
+  }
   if (reason instanceof ApiError) {
+    if (reason.status === 429) return "The demo is receiving several requests. Please wait a moment and try again.";
     if (reason.code === "no_speech") return "No speech was heard. Try again, a little closer to the microphone.";
     if (reason.code === "invalid_audio" || reason.code === "audio_too_large") {
       return "That recording could not be used. Keep questions under a minute.";
@@ -129,16 +149,18 @@ export class VoiceController {
       const microphone = await this.open(signal);
       try {
         const finished = new Promise<void>((resolve) => { this.finishManual = resolve; });
-        microphone.startClip();
+        microphone.startClip(true);
         this.update({ phase: "recording" });
         const startedAt = this.dependencies.now();
         let done = false;
         void finished.then(() => { done = true; });
         while (!done && this.dependencies.now() - startedAt < MAX_MANUAL_RECORDING_MS) {
           if (this.dependencies.isHidden()) { this.update({ notice: HIDDEN }); return; }
+          microphone.poll?.(this.dependencies.now());
           await delay(TICK_MS, signal);
         }
-        const audio = await microphone.finishClip();
+        this.update({ phase: "transcribing" });
+        const audio = await interruptible(microphone.finishClip(), signal);
         microphone.setEnabled(false);
         this.handlers?.onTranscript(await this.transcribe(audio, signal));
       } finally {
@@ -170,7 +192,8 @@ export class VoiceController {
           }
           if (heard === "hidden") { this.update({ notice: HIDDEN }); return; }
           const endedAt = this.dependencies.now();
-          const audio = await microphone.finishClip();
+          this.update({ phase: "transcribing", hearing: false });
+          const audio = await interruptible(microphone.finishClip(), signal);
           microphone.setEnabled(false);
           try {
             await this.answerAloud(audio, endedAt, signal);
@@ -254,27 +277,31 @@ export class VoiceController {
     while (true) {
       await delay(TICK_MS, signal);
       if (isHidden()) return "hidden";
-      const decision = detector.update(microphone.level(), now());
+      const decision = microphone.poll
+        ? microphone.poll(now()) : detector.update(microphone.level(), now());
       if (decision === "finished" || decision === "idle") return decision;
       const hearing = decision === "speaking";
       if (hearing !== this.state.hearing) this.update({ hearing });
-      if (!hearing && now() - clipStartedAt >= RESTART_QUIET_CLIP_MS) {
+      if (!microphone.poll && !hearing && now() - clipStartedAt >= RESTART_QUIET_CLIP_MS) {
         microphone.startClip();
         clipStartedAt = now();
       }
     }
   }
 
-  private async transcribe(audio: Blob, signal: AbortSignal): Promise<string> {
+  private async transcribe(audio: SpeechClip, signal: AbortSignal): Promise<string> {
     const startedAt = this.dependencies.now();
     this.update({ phase: "transcribing", hearing: false, notice: null, timings: {} });
     const { text } = await this.dependencies.transcribe(audio, signal);
     if (signal.aborted) throw aborted();
-    this.update({ timings: { transcribeMs: this.dependencies.now() - startedAt } });
+    // The browser transcribes while you speak, so it has no separate delay.
+    if (typeof audio !== "string") {
+      this.update({ timings: { transcribeMs: this.dependencies.now() - startedAt } });
+    }
     return text;
   }
 
-  private async answerAloud(audio: Blob, endedAt: number, signal: AbortSignal): Promise<void> {
+  private async answerAloud(audio: SpeechClip, endedAt: number, signal: AbortSignal): Promise<void> {
     const question = await this.transcribe(audio, signal);
     this.update({ phase: "answering" });
     if (!this.handlers) throw new Error("Voice is not connected");
@@ -295,7 +322,9 @@ export class VoiceController {
     try {
       const audio = await this.dependencies.synthesize(text, speech.signal);
       if (speech.signal.aborted) return;
-      this.recordTimings({ synthesizeMs: this.dependencies.now() - startedAt });
+      if (typeof audio !== "string") {
+        this.recordTimings({ synthesizeMs: this.dependencies.now() - startedAt });
+      }
       await this.dependencies.player.play(audio, () => onStart?.());
     } catch (reason) {
       if (!speech.signal.aborted) throw reason;

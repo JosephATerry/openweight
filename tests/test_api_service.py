@@ -1018,6 +1018,7 @@ def test_openapi_documents_narrow_surface_without_arbitrary_write_routes() -> No
         "/v1/service-info",
         "/v1/agent/query",
         "/v1/policy/query",
+        "/v1/policy/conversation/stream",
         "/v1/policy/query/stream",
         "/v1/access-requests",
         "/v1/access-requests/{access_request_id}",

@@ -781,6 +781,8 @@ def test_azure_deployment_publishes_static_frontend_with_oidc_and_safe_ordering(
     assert "VITE_API_BASE_URL" in source
     assert 'VITE_COLD_START_GATE: "true"' in source
     assert 'VITE_STATIC_HOSTING: "true"' in source
+    # Hosted voice needs its own repository switch; merging never enables it.
+    assert "VITE_VOICE_MODE: ${{ vars.AZURE_FRONTEND_VOICE_MODE }}" in source
     assert "preload_demo_embeddings=true" in source
     assert '--build-arg "OPENWEIGHT_PRELOAD_DEMO_EMBEDDINGS=${preload_demo_embeddings}"' in source
     assert "az storage blob upload-batch" in commands

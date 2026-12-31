@@ -47,7 +47,7 @@ SAFE_HTTP_ROUTES: Final = frozenset(
         "/v1/policy/query/stream",
         "/v1/voice/transcribe",
         "/v1/voice/synthesize",
-        "/v1/voice/query/stream",
+        "/v1/policy/conversation/stream",
         "/v1/access-requests",
         "/v1/access-requests/{access_request_id}",
         "/v1/actions/access-requests/{access_request_id}/proposals",

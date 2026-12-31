@@ -76,6 +76,8 @@ Only public browser configuration belongs in Vite variables:
 - `VITE_STATIC_HOSTING=true` selects hash-based SPA routing for Azure Storage
   static website hosting. `VITE_COLD_START_GATE=true` enables the Azure
   availability gate; neither setting contains a secret.
+- `VITE_VOICE_MODE` is empty (no voice), `local`, or `browser`. See
+  [voice.md](voice.md), including what `browser` sends to browser vendors.
 - `VITE_DEMO_MODE=true` shows the explicitly labelled Demo Persona selector. It
   changes interface affordances only and never grants server permissions.
   In authenticated deployments, the server still validates every bearer token
