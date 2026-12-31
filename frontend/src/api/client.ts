@@ -6,16 +6,22 @@ import type {
   ApprovalProposalResponse,
   ApprovalResumeResponse,
   ApprovalStatus,
+  ConversationTurn,
   HealthResponse,
   PolicyQueryResponse,
   ReadinessResponse,
   ServiceInfoResponse,
+  TranscriptionResponse,
 } from "./types";
 
 type RequestOptions = Omit<RequestInit, "body"> & { body?: unknown };
 
+export type PolicyStage = "understanding" | "searching" | "generating";
+
 export interface PolicyStreamHandlers {
-  onStage?: (stage: "searching" | "generating") => void;
+  onStage?: (stage: PolicyStage) => void;
+  /** Local voice conversations only: how a follow-up was understood. */
+  onStandaloneQuestion?: (question: string) => void;
   onAnswerDelta?: (text: string) => void;
 }
 
@@ -70,6 +76,11 @@ function configuredBaseUrl(): string {
     throw new Error("VITE_API_BASE_URL must be a credential-free HTTP(S) URL");
   }
   return value.replace(/\/$/, "");
+}
+
+/** Host that receives API requests, including recordings. */
+export function apiHostname(): string {
+  return new URL(configuredBaseUrl() || window.location.origin, window.location.origin).hostname;
 }
 
 function requestId(): string {
@@ -152,18 +163,19 @@ async function statusGet<T>(
   return (await response.json()) as T;
 }
 
-async function streamPolicy(
-  question: string,
+async function streamAnswer(
+  path: string,
+  requestBody: unknown,
   handlers: PolicyStreamHandlers,
   signal?: AbortSignal,
 ): Promise<PolicyQueryResponse> {
   let response: Response;
   try {
-    response = await fetch(`${configuredBaseUrl()}/v1/policy/query/stream`, {
+    response = await fetch(`${configuredBaseUrl()}${path}`, {
       method: "POST",
       headers: requestHeaders("text/event-stream", true),
       credentials: "same-origin",
-      body: JSON.stringify({ question }),
+      body: JSON.stringify(requestBody),
       signal,
     });
   } catch (reason) {
@@ -194,8 +206,12 @@ async function streamPolicy(
     if (!event || !data) return;
     const payload = JSON.parse(data) as Record<string, unknown>;
     if (event === "stage") {
-      if (payload.stage === "searching" || payload.stage === "generating") {
+      if (payload.stage === "understanding" || payload.stage === "searching" || payload.stage === "generating") {
         handlers.onStage?.(payload.stage);
+      }
+    } else if (event === "question") {
+      if (typeof payload.standalone_question === "string") {
+        handlers.onStandaloneQuestion?.(payload.standalone_question);
       }
     } else if (event === "answer_delta") {
       if (typeof payload.text === "string") handlers.onAnswerDelta?.(payload.text);
@@ -245,6 +261,29 @@ async function streamPolicy(
   return completed;
 }
 
+/** Speech failures never mean the backend is asleep, so they are not reported. */
+async function voiceRequest(
+  path: string,
+  accept: string,
+  contentType: string,
+  body: BodyInit,
+  signal: AbortSignal,
+): Promise<Response> {
+  const headers = requestHeaders(accept, true);
+  headers.set("Content-Type", contentType);
+  let response: Response;
+  try {
+    response = await fetch(`${configuredBaseUrl()}${path}`, {
+      method: "POST", headers, credentials: "same-origin", body, signal,
+    });
+  } catch (reason) {
+    if (reason instanceof DOMException && reason.name === "AbortError") throw reason;
+    throw new ApiError(0, "network_error", "The service could not be reached.");
+  }
+  if (!response.ok) throw await apiError(response);
+  return response;
+}
+
 export const api = {
   health: (signal?: AbortSignal) =>
     statusGet<HealthResponse>("/healthz", signal),
@@ -264,7 +303,26 @@ export const api = {
       body: { question },
       signal,
     }),
-  streamPolicy,
+  streamPolicy: (question: string, handlers: PolicyStreamHandlers, signal?: AbortSignal) =>
+    streamAnswer("/v1/policy/query/stream", { question }, handlers, signal),
+  streamConversation: (
+    question: string,
+    history: readonly ConversationTurn[],
+    handlers: PolicyStreamHandlers,
+    signal?: AbortSignal,
+  ) => streamAnswer("/v1/voice/query/stream", { question, history }, handlers, signal),
+  transcribe: async (audio: Blob, signal: AbortSignal) => {
+    const response = await voiceRequest(
+      "/v1/voice/transcribe", "application/json", audio.type || "audio/webm", audio, signal,
+    );
+    return (await response.json()) as TranscriptionResponse;
+  },
+  synthesize: async (text: string, signal: AbortSignal) => {
+    const response = await voiceRequest(
+      "/v1/voice/synthesize", "audio/wav", "application/json", JSON.stringify({ text }), signal,
+    );
+    return response.blob();
+  },
   listAccessRequests: (status?: ApprovalStatus, signal?: AbortSignal) => {
     const params = new URLSearchParams({ limit: "50" });
     if (status) params.set("approval_status", status);

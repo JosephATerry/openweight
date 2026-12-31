@@ -23,6 +23,9 @@ export interface MockApiOptions {
   queryStreamError?: boolean;
   queryStreamHiddenText?: string;
   resumeStatus?: number;
+  standaloneQuestion?: string;
+  transcript?: string;
+  transcribeErrorCode?: string;
   serviceInfo?: Partial<ServiceInfoResponse>;
 }
 
@@ -91,7 +94,14 @@ export function installMockApi(options: MockApiOptions = {}) {
       payload = status === 200
         ? { request_id: "req-list", access_requests: [FICTIONAL_ACCESS_REQUEST] }
         : { status: "error", error: { code: "dependency_unavailable", message: "raw-private-detail" } };
-    } else if (url.pathname === "/v1/policy/query/stream") {
+    } else if (url.pathname === "/v1/voice/transcribe") {
+      status = options.transcribeErrorCode ? 422 : 200;
+      payload = status === 200
+        ? { request_id: "req-voice", text: options.transcript ?? "What governs access?", audio_seconds: 2, speech_seconds: 1.5, transcription_ms: 300 }
+        : { status: "error", error: { code: options.transcribeErrorCode, message: "raw-private-detail" } };
+    } else if (url.pathname === "/v1/voice/synthesize") {
+      return new Response("RIFF", { status: 200, headers: { "Content-Type": "audio/wav" } });
+    } else if (url.pathname === "/v1/policy/query/stream" || url.pathname === "/v1/voice/query/stream") {
       status = options.queryStatus ?? 200;
       if (status !== 200) {
         payload = {
@@ -104,6 +114,10 @@ export function installMockApi(options: MockApiOptions = {}) {
       } else {
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
+            if (options.standaloneQuestion) {
+              controller.enqueue(sse("stage", { stage: "understanding" }));
+              controller.enqueue(sse("question", { standalone_question: options.standaloneQuestion }));
+            }
             controller.enqueue(sse("stage", { stage: "searching" }));
             void (async () => {
               if (options.queryGate) await options.queryGate;

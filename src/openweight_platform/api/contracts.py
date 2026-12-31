@@ -43,6 +43,27 @@ class PolicyQueryRequest(AgentQueryRequest):
     pass
 
 
+class ConversationTurnInput(ApiModel):
+    question: str = Field(min_length=1, max_length=4_000)
+    answer: str = Field(min_length=1, max_length=8_000)
+
+
+class ConversationQueryRequest(AgentQueryRequest):
+    history: list[ConversationTurnInput] = Field(default_factory=list, max_length=3)
+
+
+class SpeechRequest(ApiModel):
+    text: str = Field(min_length=1, max_length=8_000)
+
+
+class TranscriptionResponse(ApiModel):
+    request_id: str
+    text: str
+    audio_seconds: float
+    speech_seconds: float
+    transcription_ms: float
+
+
 class PolicyEvidenceResponse(ApiModel):
     citation_id: str
     policy_id: str
@@ -179,6 +200,8 @@ __all__ = [
     "ApprovalProposalResponse",
     "ApprovalResumeRequest",
     "ApprovalResumeResponse",
+    "ConversationQueryRequest",
+    "ConversationTurnInput",
     "DependencyStatus",
     "HealthResponse",
     "PolicyEvidenceResponse",
@@ -186,4 +209,6 @@ __all__ = [
     "PolicyQueryResponse",
     "ReadinessResponse",
     "ServiceInfoResponse",
+    "SpeechRequest",
+    "TranscriptionResponse",
 ]

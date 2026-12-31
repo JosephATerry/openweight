@@ -52,9 +52,12 @@ from openweight_platform.security.persistence import (
 
 if TYPE_CHECKING:
     from openweight_platform.operations.actions import AccessRequestStatusChange
+    from openweight_platform.orchestration.conversation import ConversationTurn
 
 
 Route = Literal["policy", "operations", "web"]
+# About 25 seconds of speech; the written-only limit of 250 words is 90 or more.
+SPOKEN_ANSWER_MAX_WORDS = 60
 InferenceState = Literal[
     "not_initialized",
     "loaded",
@@ -111,9 +114,12 @@ class GroundedPolicyAnswer:
 
 @dataclass(frozen=True)
 class PolicyStreamEvent:
-    kind: Literal["stage", "delta", "complete"]
+    kind: Literal["stage", "delta", "question", "complete"]
     value: str | None = None
     result: GroundedPolicyAnswer | None = None
+
+
+PolicyEventPublisher = Callable[[Literal["stage", "delta", "question"], str], None]
 
 
 @dataclass(frozen=True)
@@ -155,6 +161,14 @@ class PlatformRuntime(Protocol):
     def stream_policy(
         self,
         question: str,
+        *,
+        request_id: str,
+    ) -> AsyncIterator[PolicyStreamEvent]: ...
+
+    def stream_conversation(
+        self,
+        question: str,
+        history: Sequence[ConversationTurn],
         *,
         request_id: str,
     ) -> AsyncIterator[PolicyStreamEvent]: ...
@@ -1171,11 +1185,92 @@ class DefaultPlatformRuntime:
         *,
         request_id: str,
     ) -> AsyncIterator[PolicyStreamEvent]:
+        def work(publish: PolicyEventPublisher) -> GroundedPolicyAnswer:
+            return self._query_policy(
+                question,
+                request_id=request_id,
+                on_stage=lambda value: publish("stage", value),
+                on_text=lambda value: publish("delta", value),
+            )
+
+        async for event in self._stream_policy_work(work):
+            yield event
+
+    async def stream_conversation(
+        self,
+        question: str,
+        history: Sequence[ConversationTurn],
+        *,
+        request_id: str,
+    ) -> AsyncIterator[PolicyStreamEvent]:
+        """Answer a question that may refer to recent turns.
+
+        The LangGraph workflow only resolves the reference; the unchanged
+        grounded pipeline still retrieves, generates, and validates.
+        """
+
+        def work(publish: PolicyEventPublisher) -> GroundedPolicyAnswer:
+            return self._converse(
+                question,
+                history,
+                request_id=request_id,
+                publish=publish,
+            )
+
+        async for event in self._stream_policy_work(work):
+            yield event
+
+    def _converse(
+        self,
+        question: str,
+        history: Sequence[ConversationTurn],
+        *,
+        request_id: str,
+        publish: PolicyEventPublisher,
+    ) -> GroundedPolicyAnswer:
+        from openweight_platform.orchestration.conversation import (
+            build_conversation_graph,
+            rewrite_follow_up,
+        )
+
+        def rewrite(latest: str, turns: Sequence[ConversationTurn]) -> str:
+            publish("stage", "understanding")
+            with self._agent_lock:
+                try:
+                    standalone = rewrite_follow_up(
+                        self._ensure_backend(), latest, turns
+                    )
+                except Exception as error:
+                    raise DependencyUnavailableError from error
+            publish("question", standalone)
+            return standalone
+
+        def answer(standalone: str) -> GroundedPolicyAnswer:
+            return self._query_policy(
+                standalone,
+                request_id=request_id,
+                max_words=SPOKEN_ANSWER_MAX_WORDS,
+                on_stage=lambda value: publish("stage", value),
+                on_text=lambda value: publish("delta", value),
+            )
+
+        state = build_conversation_graph(rewrite=rewrite, answer=answer).invoke(
+            {"question": question, "history": list(history)},
+            config={"metadata": {"request_id": request_id}},
+        )
+        return cast(GroundedPolicyAnswer, state["result"])
+
+    async def _stream_policy_work(
+        self,
+        work: Callable[[PolicyEventPublisher], GroundedPolicyAnswer],
+    ) -> AsyncIterator[PolicyStreamEvent]:
+        """Run blocking inference in a thread and relay its progress events."""
+
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[PolicyStreamEvent | None] = asyncio.Queue()
         outcome: dict[str, object] = {}
 
-        def publish(kind: Literal["stage", "delta"], value: str) -> None:
+        def publish(kind: Literal["stage", "delta", "question"], value: str) -> None:
             try:
                 loop.call_soon_threadsafe(
                     queue.put_nowait,
@@ -1187,12 +1282,7 @@ class DefaultPlatformRuntime:
 
         def execute() -> None:
             try:
-                outcome["result"] = self._query_policy(
-                    question,
-                    request_id=request_id,
-                    on_stage=lambda value: publish("stage", value),
-                    on_text=lambda value: publish("delta", value),
-                )
+                outcome["result"] = work(publish)
             except BaseException as error:
                 outcome["error"] = error
             finally:
@@ -1218,11 +1308,15 @@ class DefaultPlatformRuntime:
         question: str,
         *,
         request_id: str,
+        max_words: int | None = None,
         on_stage: Callable[[str], None] | None = None,
         on_text: Callable[[str], None] | None = None,
     ) -> GroundedPolicyAnswer:
         del request_id
-        from openweight_platform.rag.generation import generate_grounded_answer
+        from openweight_platform.rag.generation import (
+            DEFAULT_MAX_ANSWER_WORDS,
+            generate_grounded_answer,
+        )
 
         with self._agent_lock:
             try:
@@ -1235,6 +1329,7 @@ class DefaultPlatformRuntime:
                     self._policy,
                     self._ensure_backend(),
                     top_k=3,
+                    max_words=max_words or DEFAULT_MAX_ANSWER_WORDS,
                     on_stage=on_stage,
                     on_text=on_text,
                 )

@@ -10,10 +10,14 @@ import type { FormEvent } from "react";
 import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { PolicyQueryResponse } from "../api/types";
+import type { PolicyStage } from "../api/client";
+import type { ConversationTurn, PolicyQueryResponse } from "../api/types";
 import { ErrorState } from "../components/StatePanel";
 import { PolicyAnswer, PolicyCitationLink } from "../components/PolicyAnswer";
 import type { PolicyCitation } from "../components/PolicyAnswer";
+import { createSpeechPlayer, openMicrophone, voiceSupported } from "../voice/audio";
+import { VoiceController } from "../voice/controller";
+import { VoicePanel } from "../voice/VoicePanel";
 
 const SUGGESTED_QUERIES = [
   "What policy evidence is required before approving privileged access?",
@@ -21,14 +25,34 @@ const SUGGESTED_QUERIES = [
   "Which controls govern time-bounded access requests?",
 ];
 
+const MAX_TURNS = 3;
+
+// Voice is a build-time option for local use; hosted builds leave it unset.
+function createVoice(): VoiceController | null {
+  if (import.meta.env.VITE_VOICE_ENABLED !== "true") return null;
+  return new VoiceController({
+    openMicrophone,
+    player: createSpeechPlayer(),
+    transcribe: api.transcribe,
+    synthesize: api.synthesize,
+    isHidden: () => document.hidden,
+    now: () => performance.now(),
+  });
+}
+
 export function AssistantPage() {
   const [question, setQuestion] = useState("");
   const [response, setResponse] = useState<PolicyQueryResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [stage, setStage] = useState<"searching" | "generating" | null>(null);
+  const [stage, setStage] = useState<PolicyStage | null>(null);
   const [streamedAnswer, setStreamedAnswer] = useState("");
   const activeRequest = useRef<AbortController | null>(null);
+  const [voice] = useState(createVoice);
+  const [understoodAs, setUnderstoodAs] = useState<string | null>(null);
+  const [turnCount, setTurnCount] = useState(0);
+  const turns = useRef<ConversationTurn[]>([]);
+  const askedByVoice = useRef(false);
 
   useEffect(() => () => activeRequest.current?.abort(), []);
 
@@ -44,43 +68,89 @@ export function AssistantPage() {
     targetId: `policy-evidence-${index}`,
   }));
 
-  async function submit(event?: FormEvent) {
-    event?.preventDefault();
-    const normalized = question.trim();
-    if (!normalized || submitting) return;
+  async function runQuery(text: string, signal?: AbortSignal): Promise<PolicyQueryResponse> {
     setSubmitting(true);
     setError(null);
     setResponse(null);
     setStage("searching");
     setStreamedAnswer("");
+    setUnderstoodAs(null);
     const controller = new AbortController();
+    const cancel = () => controller.abort();
+    signal?.addEventListener("abort", cancel, { once: true });
     activeRequest.current = controller;
+    const startedAt = performance.now();
+    const handlers = {
+      onStage: setStage,
+      onAnswerDelta: (delta: string) => setStreamedAnswer((current) => current + delta),
+      onStandaloneQuestion: (value: string) => setUnderstoodAs(value === text ? null : value),
+    };
     try {
-      const completed = await api.streamPolicy(
-        normalized,
-        {
-          onStage: setStage,
-          onAnswerDelta: (text) => setStreamedAnswer((current) => current + text),
-        },
-        controller.signal,
-      );
+      const completed = voice
+        ? await api.streamConversation(text, turns.current, handlers, controller.signal)
+        : await api.streamPolicy(text, handlers, controller.signal);
       setResponse(completed);
       setStreamedAnswer(completed.answer);
       setStage(null);
+      if (voice) {
+        voice.recordTimings({ answerMs: performance.now() - startedAt });
+        if (completed.status === "answered") {
+          turns.current = [...turns.current, { question: text, answer: completed.answer }].slice(-MAX_TURNS);
+          setTurnCount(turns.current.length);
+        }
+      }
+      return completed;
     } catch (reason) {
-      if (reason instanceof DOMException && reason.name === "AbortError") return;
       setStreamedAnswer("");
       setStage(null);
-      setError(reason instanceof ApiError && reason.status === 429
-        ? "The public demo is receiving several requests. Please try again shortly."
-        : reason instanceof ApiError && reason.status === 503
-          ? "Policy evidence or the configured inference service is temporarily unavailable. Access requests and approvals remain available."
-          : "We couldn't answer this policy question. Try again.");
+      if (!(reason instanceof DOMException && reason.name === "AbortError")) {
+        setError(reason instanceof ApiError && reason.status === 429
+          ? "The public demo is receiving several requests. Please try again shortly."
+          : reason instanceof ApiError && reason.status === 503
+            ? "Policy evidence or the configured inference service is temporarily unavailable. Access requests and approvals remain available."
+            : "We couldn't answer this policy question. Try again.");
+      }
+      throw reason;
     } finally {
+      signal?.removeEventListener("abort", cancel);
       if (activeRequest.current === controller) activeRequest.current = null;
       setSubmitting(false);
     }
   }
+
+  async function submit(event?: FormEvent) {
+    event?.preventDefault();
+    const normalized = question.trim();
+    if (!normalized || submitting) return;
+    const speakAnswer = askedByVoice.current;
+    askedByVoice.current = false;
+    try {
+      const completed = await runQuery(normalized);
+      if (speakAnswer) void voice?.speak(completed.answer);
+    } catch {
+      // runQuery has already shown the failure.
+    }
+  }
+
+  function startNewTopic() {
+    turns.current = [];
+    setTurnCount(0);
+  }
+
+  useEffect(() => {
+    voice?.setHandlers({
+      onTranscript: (text) => {
+        askedByVoice.current = true;
+        setQuestion(text);
+      },
+      ask: async (text, signal) => {
+        setQuestion(text);
+        return (await runQuery(text, signal)).answer;
+      },
+    });
+  });
+
+  useEffect(() => () => voice?.stop(), [voice]);
 
   return (
     <div className="page page--assistant">
@@ -109,7 +179,7 @@ export function AssistantPage() {
                 id="agent-question"
                 value={question}
                 maxLength={4000}
-                rows={5}
+                rows={voice ? 3 : 5}
                 placeholder="Ask about company policy, access controls, or evidence…"
                 onChange={(event) => setQuestion(event.target.value)}
                 disabled={submitting}
@@ -117,12 +187,22 @@ export function AssistantPage() {
               <div className="query-composer__footer">
                 <span>{question.length.toLocaleString()} / 4,000</span>
                 <button className="button button--primary" type="submit" disabled={!question.trim() || submitting}>
-                  {submitting ? (stage === "searching" ? "Searching policy…" : "Generating answer…") : "Ask policy question"}
+                  {submitting ? (stage === "generating" ? "Generating answer…" : "Searching policy…") : "Ask policy question"}
                   <CornerDownLeft aria-hidden="true" />
                 </button>
               </div>
             </div>
           </form>
+          {voice ? (
+            <VoicePanel
+              controller={voice}
+              supported={voiceSupported()}
+              busy={submitting}
+              answer={response?.answer ?? null}
+              turnCount={turnCount}
+              onNewTopic={startNewTopic}
+            />
+          ) : null}
           <div className="suggestion-list" aria-label="Suggested questions">
             <span>Suggested questions</span>
             {SUGGESTED_QUERIES.map((suggestion) => (
@@ -138,10 +218,11 @@ export function AssistantPage() {
             <span className="query-panel__step">02</span>
             <div><h2>Review the result</h2><p>Answer and evidence remain visibly distinct.</p></div>
           </div>
+          {understoodAs ? <p className="understood-as">Understood as: <strong>{understoodAs}</strong></p> : null}
           {submitting && !streamedAnswer ? (
             <div className="analysis-state" role="status">
               <span className="analysis-state__pulse"><FileSearch aria-hidden="true" /></span>
-              <strong>{stage === "generating" ? "Generating a grounded answer…" : "Searching company policy…"}</strong>
+              <strong>{stage === "generating" ? "Generating a grounded answer…" : stage === "understanding" ? "Understanding your follow-up…" : "Searching company policy…"}</strong>
               <p>{stage === "generating" ? "Relevant evidence is ready. OpenWeight is composing an employee-facing answer." : "Finding relevant authorized internal sources. This can take a moment."}</p>
               <div className="analysis-state__line" />
               <div className="analysis-state__line analysis-state__line--short" />

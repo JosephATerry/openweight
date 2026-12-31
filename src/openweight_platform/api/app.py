@@ -45,7 +45,10 @@ from openweight_platform.api.policy_presentation import (
     PolicyAnswerPresentation,
     present_policy_answer,
 )
-from openweight_platform.api.public_demo_limits import PublicDemoInferenceGate
+from openweight_platform.api.public_demo_limits import (
+    PublicDemoInferenceGate,
+    PublicDemoInferenceLease,
+)
 from openweight_platform.api.observability import (
     Observability,
     create_observability,
@@ -56,6 +59,7 @@ from openweight_platform.api.runtime import (
     DefaultPlatformRuntime,
     GroundedPolicyAnswer,
     PlatformRuntime,
+    PolicyStreamEvent,
     safe_json_value,
 )
 from openweight_platform.api.request_context import (
@@ -70,11 +74,15 @@ from openweight_platform.api.security import (
     Permission,
     TokenVerifier,
 )
+from openweight_platform.api.voice_routes import register_voice_routes
 from openweight_platform.mcp.server import (
     create_mcp_asgi_app,
     create_mcp_server,
 )
 from openweight_platform.orchestration.approval import ApprovalDecision
+from openweight_platform.voice.service import VoiceService
+from openweight_platform.voice.stt import WhisperTranscriber
+from openweight_platform.voice.tts import PiperSynthesizer
 
 
 def _request_id(request: Request) -> str:
@@ -179,6 +187,7 @@ def create_app(
     runtime: PlatformRuntime | None = None,
     observability: Observability | None = None,
     token_verifier: TokenVerifier | None = None,
+    voice: VoiceService | None = None,
 ) -> FastAPI:
     """Create one testable service without eagerly loading model resources."""
 
@@ -196,6 +205,13 @@ def create_app(
         window_seconds=service_settings.hf_rate_limit_window_seconds,
         max_tracked_clients=service_settings.hf_rate_limit_max_clients,
     )
+    # Constructing the engines loads nothing; hosted profiles never get here.
+    voice_service: VoiceService | None = None
+    if service_settings.voice_enabled:
+        voice_service = voice or VoiceService(
+            WhisperTranscriber(service_settings.voice_stt_model),
+            PiperSynthesizer(service_settings.voice_tts_model),
+        )
     mcp_server: MCPServer | None = None
     mcp_asgi_app: object | None = None
 
@@ -210,6 +226,9 @@ def create_app(
             warmup_task = asyncio.create_task(
                 application.state.runtime.warm_policy_retrieval()
             )
+        voice_warmup: asyncio.Task[None] | None = None
+        if voice_service is not None:
+            voice_warmup = asyncio.create_task(asyncio.to_thread(voice_service.warm))
         async with AsyncExitStack() as stack:
             if mcp_server is not None:
                 await stack.enter_async_context(mcp_server.session_manager.run())
@@ -218,6 +237,9 @@ def create_app(
             finally:
                 if warmup_task is not None:
                     await warmup_task
+                if voice_service is not None and voice_warmup is not None:
+                    await voice_warmup
+                    await asyncio.to_thread(voice_service.close)
                 await application.state.runtime.close()
                 telemetry.shutdown()
 
@@ -689,25 +711,16 @@ def create_app(
             request_id=_request_id(request),
         )
 
-    @application.post(
-        "/v1/policy/query/stream",
-        tags=["policy"],
-        summary="Stream one answer grounded in internal policy evidence",
-        response_class=StreamingResponse,
-        dependencies=[
-            Depends(require_permission("agent.query")),
-            Depends(require_application_ready),
-        ],
-    )
-    async def stream_policy_query(
-        body: PolicyQueryRequest,
+    def policy_event_stream(
         request: Request,
+        source: AsyncIterator[PolicyStreamEvent],
+        lease: PublicDemoInferenceLease,
     ) -> StreamingResponse:
+        """Relay grounded-answer events with shared sanitizing and telemetry."""
+
         request.state.operation = "policy_query"
         platform = get_runtime(request)
         request_id = _request_id(request)
-        peer_host = request.client.host if request.client is not None else None
-        lease = public_demo_gate.acquire(peer_host)
 
         async def events() -> AsyncIterator[str]:
             started = time.perf_counter()
@@ -723,17 +736,20 @@ def create_app(
                     error_type="backend_unavailable",
                 ) as span:
                     try:
-                        async for event in platform.stream_policy(
-                            body.question,
-                            request_id=request_id,
-                        ):
+                        async for event in source:
                             if event.kind == "stage" and event.value in {
+                                "understanding",
                                 "searching",
                                 "generating",
                             }:
                                 yield _sse_event(
                                     "stage",
                                     {"stage": event.value},
+                                )
+                            elif event.kind == "question" and event.value:
+                                yield _sse_event(
+                                    "question",
+                                    {"standalone_question": event.value},
                                 )
                             elif event.kind == "delta" and event.value:
                                 visible = presentation.feed(event.value)
@@ -794,6 +810,30 @@ def create_app(
                 "Cache-Control": "no-cache, no-transform",
                 "X-Accel-Buffering": "no",
             },
+        )
+
+    @application.post(
+        "/v1/policy/query/stream",
+        tags=["policy"],
+        summary="Stream one answer grounded in internal policy evidence",
+        response_class=StreamingResponse,
+        dependencies=[
+            Depends(require_permission("agent.query")),
+            Depends(require_application_ready),
+        ],
+    )
+    async def stream_policy_query(
+        body: PolicyQueryRequest,
+        request: Request,
+    ) -> StreamingResponse:
+        platform = get_runtime(request)
+        peer_host = request.client.host if request.client is not None else None
+        lease = public_demo_gate.acquire(peer_host)
+
+        return policy_event_stream(
+            request,
+            platform.stream_policy(body.question, request_id=_request_id(request)),
+            lease,
         )
 
     @application.get(
@@ -994,6 +1034,21 @@ def create_app(
             approval_id=outcome.approval_id,
             status=outcome.status,
             action_result=safe_json_value(outcome.action_result),
+        )
+
+    if voice_service is not None:
+        register_voice_routes(
+            application,
+            voice=voice_service,
+            speech_dependencies=[Depends(require_permission("agent.query"))],
+            query_dependencies=[
+                Depends(require_permission("agent.query")),
+                Depends(require_application_ready),
+            ],
+            policy_events=lambda request, source: policy_event_stream(
+                request, source, PublicDemoInferenceLease(None)
+            ),
+            request_id=_request_id,
         )
 
     if service_settings.frontend_enabled:
