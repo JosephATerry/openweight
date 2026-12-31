@@ -55,9 +55,12 @@ The other seven, on the same image, never did, so the crash appears to depend
 on the host. The encoder runs in `bfloat16`, and its matrix multiplications go
 through oneMKL, which chooses instructions from what the host CPU reports.
 
-The Dockerfile therefore keeps PyTorch (`ATEN_CPU_CAPABILITY`), oneMKL
-(`MKL_ENABLE_INSTRUCTIONS`), and oneDNN (`ONEDNN_MAX_CPU_ISA`) to AVX2. The
-model, its precision, and the stored vectors are unchanged.
+When `OPENWEIGHT_DEPLOYMENT_PROFILE=azure`, the API launcher therefore keeps
+PyTorch (`ATEN_CPU_CAPABILITY`), oneMKL (`MKL_ENABLE_INSTRUCTIONS`), and oneDNN
+(`ONEDNN_MAX_CPU_ISA`) to AVX2 before any of them load. The model, its
+precision, and the stored vectors are unchanged. Other deployments are not
+limited: with these limits, retrieval on the Hugging Face Space took about 2.3
+seconds instead of 1.3.
 
 Limitations:
 
@@ -67,10 +70,12 @@ Limitations:
 - Intel documents the oneMKL setting for Intel processors; older guides say
   other processors ignore it.
 - Other native libraries, such as NumPy's, keep their own CPU detection.
-- Encoding may be slower on hosts with newer instructions. The limits also
-  apply to the Hugging Face Space, which uses the same Dockerfile.
+- Encoding may be slower on Azure hosts with newer instructions.
+- The one-off policy indexing job does not use the launcher, so it runs without
+  the limits and could still crash.
 
-To undo the limits, remove the three variables from the Dockerfile.
+A value already set in the environment wins over these limits. The
+`cpu_limits` field of `policy_encoder_warmup_started` shows what is in effect.
 
 ## Public demo versus production identity
 

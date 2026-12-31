@@ -26,6 +26,7 @@ SAFE_RECORD_FIELDS = (
     "span_id",
     "cpu_model",
     "cpu_features",
+    "cpu_limits",
 )
 
 
