@@ -29,6 +29,7 @@ from openweight_platform.api.errors import (
     StateConflictError,
     UnsafeResultError,
 )
+from openweight_platform.api.host_cpu import describe_host_cpu
 from openweight_platform.api.logging import ACCESS_LOGGER_NAME
 from openweight_platform.api.observability import Observability, elapsed_seconds
 from openweight_platform.backends.base import GenerationResult, ModelBackend
@@ -845,7 +846,11 @@ class DefaultPlatformRuntime:
             started = time.perf_counter()
             POLICY_WARMUP_LOGGER.info(
                 "policy_encoder_warmup_started",
-                extra={"dependency": "retrieval_encoder", "result": "started"},
+                extra={
+                    "dependency": "retrieval_encoder",
+                    "result": "started",
+                    **describe_host_cpu(),
+                },
             )
             try:
                 self._policy.warmup()
