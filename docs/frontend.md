@@ -48,8 +48,8 @@ adapted for tablet and mobile widths.
 ## Versions and dependency policy
 
 Dependencies are exact-pinned and locked in `package-lock.json`. The frontend
-uses React 19.2.8, React DOM 19.2.8, React Router DOM 7.18.3, TypeScript 6.0.3,
-Vite 8.2.2, Vitest 4.1.11, Testing Library, ESLint, and Lucide React. The
+uses React 19.2.8, React DOM 19.2.8, React Router DOM 7.18.8, TypeScript 6.0.3,
+Vite 8.4.6, Vitest 4.1.11, Testing Library, ESLint, and Lucide React. The
 project requires Node 22.12 or newer; the container builder pins Node 22.23.2.
 TypeScript 6.0.3 is the newest stable release compatible with the selected
 `typescript-eslint` peer range; dependency resolution is not forced.

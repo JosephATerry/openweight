@@ -10,7 +10,7 @@ runtime, PostgreSQL services, LangGraph approval graph, and controlled action
 executor used by the HTTP API.
 
 The implementation targets the final MCP `2026-07-28` specification with the
-official Python package `mcp==2.1.1`. It uses the v2 `MCPServer` and official
+official Python package `mcp==2.2.0`. It uses the v2 `MCPServer` and official
 Streamable HTTP transport. The application exposes the endpoint at `/mcp` in
 the existing FastAPI process; no additional service or container is needed.
 

@@ -17,7 +17,7 @@ concurrency:
 jobs:
   quality:
     name: Application tests and security hygiene
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       CUDA_VISIBLE_DEVICES: ""
@@ -82,7 +82,13 @@ jobs:
           npm audit --audit-level=high
 
       - name: Audit production dependencies
-        run: pip-audit --requirement requirements-container.txt --progress-spinner off
+        # CVE-2026-145808 is in the `transformers serve` web server, which this
+        # project never runs. The fix needs transformers 5.25 and therefore
+        # huggingface_hub 2.x, a major upgrade of the hosted inference client.
+        # Remove this exception when that upgrade is made.
+        run: >-
+          pip-audit --requirement requirements-container.txt --progress-spinner off
+          --ignore-vuln CVE-2026-145808
 
       - name: Scan sanitized public repository for secrets
         run: git ls-files -z | xargs -0 detect-secrets-hook --baseline .secrets.baseline
@@ -90,7 +96,7 @@ jobs:
   container:
     name: Container build and safe smoke test
     needs: quality
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       COMPOSE_PROJECT_NAME: openweight-d11-ci-smoke

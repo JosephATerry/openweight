@@ -250,7 +250,7 @@ def test_azure_database_tls_uses_one_explicit_container_ca_bundle() -> None:
 def test_requirements_pin_standard_durability_and_jwt_packages() -> None:
     requirements = read("requirements.txt")
 
-    assert "langgraph-checkpoint-postgres==3.1.2" in requirements
+    assert "langgraph-checkpoint-postgres==3.3.1" in requirements
     assert "psycopg-pool==3.3.1" in requirements
-    assert "PyJWT[crypto]==2.13.0" in requirements
+    assert "PyJWT[crypto]==2.15.0" in requirements
     assert "huggingface_hub==1.27.0" in requirements

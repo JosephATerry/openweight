@@ -266,7 +266,8 @@ npm test
 npm run build
 npm audit --audit-level=high
 cd ..
-pip-audit --requirement requirements-container.txt --progress-spinner off
+pip-audit --requirement requirements-container.txt --progress-spinner off \
+  --ignore-vuln CVE-2026-145808  # `transformers serve` only; see ci.yml
 git ls-files -z | xargs -0 detect-secrets-hook --baseline .secrets.baseline
 docker compose config --quiet
 git diff --check
