@@ -106,6 +106,10 @@ def test_dockerfile_is_non_root_lazy_runtime_image() -> None:
     assert "shutil.rmtree(path + '/.cache'" in dockerfile
     assert "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3" in dockerfile
     assert "deploy/huggingface/policy_index.npz" in dockerfile
+    # Without all three, some cloud hosts kill the query encoder with SIGILL.
+    assert "ATEN_CPU_CAPABILITY=avx2" in dockerfile
+    assert "MKL_ENABLE_INSTRUCTIONS=AVX2" in dockerfile
+    assert "ONEDNN_MAX_CPU_ISA=AVX2" in dockerfile
 
 
 def test_container_dependency_overlay_requires_cpu_torch() -> None:

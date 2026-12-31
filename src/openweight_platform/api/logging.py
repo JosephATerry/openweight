@@ -24,6 +24,8 @@ SAFE_RECORD_FIELDS = (
     "error_type",
     "trace_id",
     "span_id",
+    "cpu_model",
+    "cpu_features",
 )
 
 

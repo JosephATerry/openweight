@@ -47,6 +47,31 @@ never invoked by `/healthz`; readiness never invokes GPT-OSS. Azure startup
 warms it once in the background, and `/readyz` remains false until that warm-up
 and the existing database/index checks succeed.
 
+### CPU instruction limits
+
+In December 2026, 4 of 11 app replicas exited with code 132 (`SIGILL`, an
+unsupported CPU instruction) on every restart while warming the Qwen encoder.
+The other seven, on the same image, never did, so the crash appears to depend
+on the host. The encoder runs in `bfloat16`, and its matrix multiplications go
+through oneMKL, which chooses instructions from what the host CPU reports.
+
+The Dockerfile therefore keeps PyTorch (`ATEN_CPU_CAPABILITY`), oneMKL
+(`MKL_ENABLE_INSTRUCTIONS`), and oneDNN (`ONEDNN_MAX_CPU_ISA`) to AVX2. The
+model, its precision, and the stored vectors are unchanged.
+
+Limitations:
+
+- The logs do not name the failing instruction, so the cause is inferred.
+  Confirm the fix with repeated Azure cold starts, including on hosts whose
+  `policy_encoder_warmup_started` event lists `avx512_bf16` or `amx_bf16`.
+- Intel documents the oneMKL setting for Intel processors; older guides say
+  other processors ignore it.
+- Other native libraries, such as NumPy's, keep their own CPU detection.
+- Encoding may be slower on hosts with newer instructions. The limits also
+  apply to the Hugging Face Space, which uses the same Dockerfile.
+
+To undo the limits, remove the three variables from the Dockerfile.
+
 ## Public demo versus production identity
 
 Container Apps ingress is external, TLS-only, and unrestricted by source CIDR
