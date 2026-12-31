@@ -25,6 +25,12 @@ class HuggingFaceGptOssBackend(ModelBackend):
     The adapter intentionally has no retry loop. ``InferenceClient`` receives a
     finite timeout, and the provider is explicit rather than automatically
     selected, keeping latency and metered-provider behavior bounded.
+
+    The provider is named in the model ID ("model:groq"), which Hugging Face's
+    router honors without fallback. Passing it as ``provider`` makes the client
+    look it up in Hub metadata first, and that began omitting live providers in
+    November 2026, so every request failed. ``provider="auto"`` only skips the
+    lookup; the suffix still decides the provider.
     """
 
     def __init__(
@@ -42,7 +48,7 @@ class HuggingFaceGptOssBackend(ModelBackend):
             raise ValueError("Hugging Face application retries must remain zero")
         self._token = token
         self._model_id = model_id
-        self._provider = provider
+        self._routed_model = f"{model_id}:{provider}"
         self._max_new_tokens = max_new_tokens
         self._timeout_seconds = timeout_seconds
         self._client_factory = client_factory
@@ -61,8 +67,8 @@ class HuggingFaceGptOssBackend(ModelBackend):
             )
         if self._client is None:
             self._client = self._client_factory(
-                model=self._model_id,
-                provider=self._provider,
+                model=self._routed_model,
+                provider="auto",
                 token=self._token,
                 timeout=self._timeout_seconds,
             )
@@ -84,7 +90,7 @@ class HuggingFaceGptOssBackend(ModelBackend):
         try:
             response: Iterable[Any] = self._client.chat_completion(
                 messages=[{"role": "user", "content": prompt}],
-                model=self._model_id,
+                model=self._routed_model,
                 max_tokens=self._max_new_tokens,
                 stream=True,
                 temperature=0.1,
