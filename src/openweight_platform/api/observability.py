@@ -45,6 +45,9 @@ SAFE_HTTP_ROUTES: Final = frozenset(
         "/v1/agent/query",
         "/v1/policy/query",
         "/v1/policy/query/stream",
+        "/v1/voice/transcribe",
+        "/v1/voice/synthesize",
+        "/v1/policy/conversation/stream",
         "/v1/access-requests",
         "/v1/access-requests/{access_request_id}",
         "/v1/actions/access-requests/{access_request_id}/proposals",
@@ -132,6 +135,8 @@ SAFE_OPERATIONS: Final = frozenset(
         "readiness",
         "retrieval",
         "tool",
+        "voice_synthesis",
+        "voice_transcription",
         "other",
     }
 )

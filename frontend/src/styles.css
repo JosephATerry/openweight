@@ -210,6 +210,45 @@ svg { width: 1.15em; height: 1.15em; stroke-width: 1.8; }
 .suggestion-list button:hover { border-color: var(--ink-200); background: white; }
 .suggestion-list button:disabled { cursor: not-allowed; opacity: 0.58; }
 .suggestion-list button svg { flex: 0 0 auto; margin-top: 2px; color: var(--teal-600); }
+.voice-panel { margin-top: 18px; padding: 16px; border: 1px solid var(--ink-200); border-radius: 13px; background: var(--ink-50); }
+.voice-panel__heading { display: flex; align-items: flex-start; gap: 11px; }
+.voice-panel__icon { width: 32px; height: 32px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 9px; color: var(--teal-700); background: var(--teal-100); }
+.voice-panel__icon svg { width: 18px; height: 18px; }
+.voice-panel__heading h3 { margin: 0; font-size: 0.9rem; }
+.voice-panel p { margin: 10px 0 0; color: var(--ink-700); font-size: 0.76rem; line-height: 1.5; }
+.voice-panel .voice-panel__heading p { margin-top: 3px; }
+.voice-panel__controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.voice-panel__controls .button { padding-inline: 10px; }
+.voice-panel__controls .button:first-child, .voice-panel__controls .button--quiet { grid-column: 1 / -1; }
+.voice-panel__controls svg { width: 15px; height: 15px; }
+.voice-status { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 9px 11px; border: 1px solid var(--ink-200); border-left-width: 4px; border-radius: 9px; color: var(--ink-700); background: white; }
+.voice-status > svg { width: 18px; height: 18px; flex: 0 0 auto; }
+.voice-status p { flex: 1; margin: 0; }
+.voice-status strong { color: var(--ink-950); }
+.voice-status__microphone { flex: 0 0 auto; padding: 3px 9px; border-radius: 999px; color: var(--ink-700); background: var(--ink-100); font-size: 0.68rem; font-weight: 760; }
+.voice-status--listening { border-color: var(--red-600); color: var(--red-600); background: var(--red-100); }
+.voice-status--listening > svg { border-radius: 50%; animation: voice-pulse 1.5s ease infinite; }
+.voice-status--listening .voice-status__microphone { color: white; background: var(--red-600); }
+.voice-status--transcribing { border-color: #3d6f99; color: #3d6f99; background: var(--blue-100); }
+.voice-status--generating { border-color: var(--amber-600); color: var(--amber-600); background: var(--amber-100); }
+.voice-status--speaking { border-color: var(--teal-700); color: var(--teal-700); background: var(--teal-100); }
+@keyframes voice-pulse { 50% { box-shadow: 0 0 0 6px rgb(173 61 61 / 0.18); } }
+.voice-panel .voice-panel__error { color: var(--red-600); font-weight: 700; }
+.voice-panel__timings { display: grid; grid-template-columns: repeat(auto-fit, minmax(82px, 1fr)); gap: 8px; margin: 12px 0 0; }
+.voice-panel__timings dt { color: var(--ink-600); font-size: 0.68rem; }
+.voice-panel__timings dd { margin: 1px 0 0; color: var(--ink-950); font-size: 0.95rem; font-weight: 760; font-variant-numeric: tabular-nums; }
+.voice-panel__context button { margin-left: 8px; padding: 0; border: 0; color: var(--teal-700); background: none; font-size: inherit; text-decoration: underline; cursor: pointer; }
+.voice-panel__context button:disabled { cursor: not-allowed; opacity: 0.55; }
+.voice-settings { margin-top: 12px; font-size: 0.76rem; }
+.voice-settings summary { display: flex; align-items: center; gap: 6px; width: fit-content; color: var(--teal-700); font-weight: 700; cursor: pointer; }
+.voice-settings summary span { color: var(--ink-600); font-weight: 400; }
+.voice-settings svg { width: 14px; height: 14px; }
+.voice-settings__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; margin-top: 10px; }
+.voice-settings__row label { grid-column: 1 / -1; color: var(--ink-700); }
+.voice-settings__row select { min-width: 0; padding: 0 10px; border: 1px solid var(--ink-200); border-radius: 9px; color: var(--ink-950); background: white; font: inherit; }
+.voice-panel .voice-panel__privacy { display: flex; align-items: flex-start; gap: 6px; color: var(--ink-600); font-size: 0.7rem; }
+.voice-panel__privacy svg { width: 14px; height: 14px; flex: 0 0 auto; margin-top: 1px; }
+.understood-as { margin: 0 0 16px; color: var(--ink-600); font-size: 0.76rem; }
 .answer-empty, .analysis-state { min-height: 380px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
 .answer-empty > svg { width: 42px; height: 42px; padding: 10px; border-radius: 12px; color: var(--ink-500); background: var(--ink-100); }
 .answer-empty strong, .analysis-state strong { margin-top: 16px; font-size: 0.88rem; }

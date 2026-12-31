@@ -73,6 +73,19 @@ export interface PolicyQueryResponse {
   evidence: PolicyEvidence[];
 }
 
+export interface ConversationTurn {
+  question: string;
+  answer: string;
+}
+
+export interface TranscriptionResponse {
+  request_id: string;
+  text: string;
+  audio_seconds: number;
+  speech_seconds: number;
+  transcription_ms: number;
+}
+
 export interface AccessRequestRecord {
   request_id: string;
   subject_type: "employee" | "contractor";

@@ -27,6 +27,10 @@ from openweight_platform.postgres_tls import (
     resolve_postgres_tls_config,
 )
 SERVICE_NAME = "openweight-platform"
+DEFAULT_VOICE_STT_MODEL = "models/voice/faster-whisper-base.en"
+DEFAULT_VOICE_TTS_MODEL = (
+    "models/voice/piper/en/en_US/ljspeech/medium/en_US-ljspeech-medium.onnx"
+)
 DEFAULT_SERVICE_VERSION = "0.1.0"
 DEFAULT_API_HOST = "127.0.0.1"
 DEFAULT_API_PORT = 8000
@@ -218,6 +222,9 @@ class ServiceSettings:
     )
     frontend_enabled: bool = False
     frontend_dist_dir: str = "frontend/dist"
+    voice_enabled: bool = False
+    voice_stt_model: str = DEFAULT_VOICE_STT_MODEL
+    voice_tts_model: str = DEFAULT_VOICE_TTS_MODEL
     configuration_errors: tuple[str, ...] = ()
 
     @classmethod
@@ -573,6 +580,12 @@ class ServiceSettings:
                     "Azure profile requires authentication for governed actions"
                 )
 
+        voice_enabled = _boolean(values, "OPENWEIGHT_VOICE_ENABLED", False)
+        if voice_enabled and deployment_profile != "local":
+            # Hosted profiles use metered inference and ship no speech models.
+            voice_enabled = False
+            errors.append("voice is available only in the local profile")
+
         if web_enabled and not tavily_configured:
             errors.append("web search is enabled but TAVILY_API_KEY is missing")
         if tracing_enabled and otlp_endpoint is None:
@@ -736,6 +749,15 @@ class ServiceSettings:
             mcp_allowed_origins=mcp_allowed_origins,
             frontend_enabled=frontend_enabled,
             frontend_dist_dir=frontend_dist_dir,
+            voice_enabled=voice_enabled,
+            voice_stt_model=(
+                _optional_text(values, "OPENWEIGHT_VOICE_STT_MODEL")
+                or DEFAULT_VOICE_STT_MODEL
+            ),
+            voice_tts_model=(
+                _optional_text(values, "OPENWEIGHT_VOICE_TTS_MODEL")
+                or DEFAULT_VOICE_TTS_MODEL
+            ),
             configuration_errors=tuple(errors),
         )
 

@@ -1,0 +1,10 @@
+# Optional, LOCAL-ONLY Voice AI dependencies. See docs/voice.md.
+#
+# Never reference this file from the Dockerfile, requirements.txt,
+# requirements-container.txt, or requirements-ci.txt: piper-tts is GPL-3.0 and
+# must stay out of distributed deployment images.
+faster-whisper==1.2.1
+ctranslate2==4.9.5
+onnxruntime==1.32.0
+av==19.1.0
+piper-tts==1.9.3

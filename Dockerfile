@@ -8,6 +8,9 @@ RUN npm ci --ignore-scripts
 COPY frontend/ ./
 ARG VITE_DEMO_MODE=false
 ENV VITE_DEMO_MODE=${VITE_DEMO_MODE}
+# Empty hides voice. "browser" uses the visitor's browser; no speech model is added.
+ARG VITE_VOICE_MODE=
+ENV VITE_VOICE_MODE=${VITE_VOICE_MODE}
 RUN npm run build
 
 FROM python:3.12.11-slim-bookworm AS runtime

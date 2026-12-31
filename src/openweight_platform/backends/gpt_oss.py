@@ -65,10 +65,6 @@ class GptOssBackend(ModelBackend):
 
         messages = [
             {
-                "role": "system",
-                "content": "Reasoning: low",
-            },
-            {
                 "role": "user",
                 "content": prompt,
             },
@@ -77,6 +73,9 @@ class GptOssBackend(ModelBackend):
         inputs = self.tokenizer.apply_chat_template(
             messages,
             add_generation_prompt=True,
+            # The template owns this setting; a "Reasoning: low" system message
+            # is filed under developer instructions and leaves it at medium.
+            reasoning_effort="low",
             tokenize=True,
             return_dict=True,
             return_tensors="pt",

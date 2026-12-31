@@ -76,6 +76,8 @@ Only public browser configuration belongs in Vite variables:
 - `VITE_STATIC_HOSTING=true` selects hash-based SPA routing for Azure Storage
   static website hosting. `VITE_COLD_START_GATE=true` enables the Azure
   availability gate; neither setting contains a secret.
+- `VITE_VOICE_MODE` is empty (no voice), `local`, or `browser`. See
+  [voice.md](voice.md), including what `browser` sends to browser vendors.
 - `VITE_DEMO_MODE=true` shows the explicitly labelled Demo Persona selector. It
   changes interface affordances only and never grants server permissions.
   In authenticated deployments, the server still validates every bearer token
@@ -87,7 +89,8 @@ Only public browser configuration belongs in Vite variables:
 Never place signing keys, database credentials, Key Vault values, client
 secrets, or provider tokens in `VITE_*`: Vite embeds them in public assets.
 Bearer tokens are held only in module memory by the API client and are not
-written to `localStorage`. Production identity remains the Microsoft Entra/OIDC
+written to `localStorage`; only the chosen [answer voice](voice.md) is stored
+there. Production identity remains the Microsoft Entra/OIDC
 seam; the frontend does not add a fake password login.
 
 ## Quality commands
